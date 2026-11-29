@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Fix progress computation when using `--progress-file`: compute `total` records during the initial metadata collection pass and report progress after each processed record, rather than incrementing `total` in lockstep with written records (#440)
+- Fix progress computation when using `--progress-file`: rename `written` to `processed`, compute `total` records during the initial metadata collection pass, and throttle progress file writes to at most once every 5 seconds (#440)
 
 ## [2.4.0] - 2026-11-23
 

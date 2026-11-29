@@ -354,7 +354,8 @@ class TestWarc2Zim:
                 progress = json.load(fh)
                 expected_total = sum(1 for _ in iter_warc_records([warcfile]))
                 assert progress["total"] == expected_total
-                assert progress["written"] == progress["total"]
+                assert progress["processed"] == progress["total"]
+                assert "written" not in progress
 
         self.verify_warc_and_zim(warcfile, tmp_path / zimfile)
 
