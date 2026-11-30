@@ -7,25 +7,11 @@ on:
 
 jobs:
   publish:
+    needs: [docker-publish]
     runs-on: ubuntu-24.04
 
     steps:
       - uses: actions/checkout@v7
-
-      - name: Build and push Docker image
-        uses: openzim/docker-publish-action@v10
-        with:
-          image-name: openzim/test-website
-          manual-tag: latest
-          latest-on-tag: false
-          restrict-to: openzim/warc2zim
-          context: test-website
-          registries: ghcr.io
-          credentials:
-            GHCRIO_USERNAME=${{ secrets.GHCR_USERNAME }}
-            GHCRIO_TOKEN=${{ secrets.GHCR_TOKEN }}
-          repo_description: auto
-          repo_overview: auto
 
       - name: Deploy Test website changes to openzim.org
         uses: actions-hub/kubectl@v1.37.2
@@ -33,3 +19,16 @@ jobs:
           KUBE_CONFIG: ${{ secrets.TEST_KUBE_CONFIG }}
         with:
           args: rollout restart deployments test-website-deployment -n test
+
+  docker-publish:
+    name: Build and push Docker image
+    if: github.repository == 'openzim/warc2zim'
+    uses: openzim/overview/.github/workflows/docker-publish.yaml@v1
+    with:
+      image-name: openzim/test-website
+      context: test-website
+      latest-on-tag: false
+      manual-tag: latest
+    secrets:
+      ghcr_username: ${{ secrets.GHCR_USERNAME }}
+      ghcr_token: ${{ secrets.GHCR_TOKEN }}
