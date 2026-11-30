@@ -95,6 +95,8 @@ PY2JS_RULE_RX = re.compile(r"\\(\d)", re.ASCII)
 
 ZIM_ILLUSTRATION_SIZE = 48
 
+PROGRESS_UPDATE_INTERVAL = 5
+
 
 class AugmentedArcWarcRecord(ArcWarcRecord):
     """An ArcWarcRecord as yielded by iter_warc_records: carries file location
@@ -277,7 +279,8 @@ class Converter:
         if self.stats_filename and not self.stats_filename.is_absolute():
             self.stats_filename = self.output / self.stats_filename
 
-        self.written_records = self.total_records = 0
+        self.processed_records = self.total_records = 0
+        self.next_stats_update: float = 0.0
 
         self.scraper_suffix = args.scraper_suffix
 
@@ -309,14 +312,17 @@ class Converter:
                 return candidate
         return None
 
-    def update_stats(self):
+    def update_stats(self, *, force: bool = False):
         """write progress as JSON to self.stats_filename if requested"""
         if not self.stats_filename:
             return
-        self.written_records += 1
+        now = time.monotonic()
+        if not force and now < self.next_stats_update:
+            return
+        self.next_stats_update = now + PROGRESS_UPDATE_INTERVAL
         with open(self.stats_filename, "w") as fh:
             json.dump(
-                {"written": self.written_records, "total": self.total_records}, fh
+                {"processed": self.processed_records, "total": self.total_records}, fh
             )
 
     def add_custom_css_item(self):
@@ -466,6 +472,8 @@ class Converter:
         if self.custom_css:
             self.add_custom_css_item()
 
+        self.update_stats(force=True)
+
         for record in iter_warc_records(self.warc_files):
             try:
                 self.add_items_for_warc_record(record)
@@ -493,6 +501,11 @@ class Converter:
                         "Scraper will stop. Pass --verbose flag for more details."
                     )
                     raise
+            finally:
+                self.processed_records += 1
+                self.update_stats()
+
+        self.update_stats(force=True)
 
         # process redirects
         for redirect_source, redirect_target in self.redirections.items():
@@ -531,6 +544,7 @@ class Converter:
     def gather_information_from_warc(self):
         main_page_found = False
         for record in iter_warc_records(self.warc_files):
+            self.total_records += 1
             if record.rec_type == "warcinfo":
                 self.extract_warcinfo(record)
 
@@ -1182,8 +1196,6 @@ class Converter:
             except RuntimeError as exc:
                 if not DUPLICATE_EXC_STR.match(str(exc)):
                     raise exc
-            self.total_records += 1
-            self.update_stats()
         else:
             logger.debug(
                 f"Skipping item at {payload_item.path} whose content length is 0"

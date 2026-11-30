@@ -1,4 +1,6 @@
+import json
 import tempfile
+import time
 
 import pytest
 from warcio.statusandheaders import StatusAndHeaders
@@ -112,3 +114,39 @@ def test_get_download_zim_path(path, mimetype, headers, expected):
     record = _FakeRecord(headers)
     result = Converter.get_download_zim_path(record, ZimPath(path), mimetype)  # pyright: ignore[reportArgumentType]
     assert result == (ZimPath(expected) if expected else None)
+
+
+def test_update_stats_throttling(tmp_path, monkeypatch):
+    stats_file = tmp_path / "progress.json"
+    args = _create_arguments_parser().parse_args(
+        [
+            "--name",
+            "test",
+            "--output",
+            str(tmp_path),
+            "--progress-file",
+            str(stats_file),
+        ]
+    )
+    conv = Converter(args)
+    conv.total_records = 100
+
+    now = 1.0
+    monkeypatch.setattr(time, "monotonic", lambda: now)
+
+    conv.processed_records = 10
+    conv.update_stats()
+    assert json.loads(stats_file.read_text()) == {"processed": 10, "total": 100}
+
+    now = 3.0
+    conv.processed_records = 20
+    conv.update_stats()
+    assert json.loads(stats_file.read_text()) == {"processed": 10, "total": 100}
+
+    conv.update_stats(force=True)
+    assert json.loads(stats_file.read_text()) == {"processed": 20, "total": 100}
+
+    now = 8.0
+    conv.processed_records = 30
+    conv.update_stats()
+    assert json.loads(stats_file.read_text()) == {"processed": 30, "total": 100}

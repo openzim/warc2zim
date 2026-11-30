@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Resolve a WARC revisit's actual payload and rewrite it fresh for its own ZIM path, instead of representing it as a ZIM alias or redirect ; neither is safe in general, since a revisit only asserts byte-identical payloads, not that the two URLs are interchangeable for a reader (#507)
 - Replace unmaintained `brotlipy` with `brotlicffi` for Brotli decompression (#501)
 
+### Fixed
+
+- Fix progress computation when using `--progress-file`: rename `written` to `processed`, compute `total` records during the initial metadata collection pass, and throttle progress file writes to at most once every 5 seconds (#440)
+
 ## [2.4.0] - 2026-11-23
 
 ### Added
