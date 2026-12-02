@@ -141,6 +141,8 @@ class Converter:
         self.favicon_urls: list[HttpUrl] = (
             [HttpUrl(args.favicon)] if args.favicon else []
         )
+        self.favicon_paths: dict[ZimPath, HttpUrl] = {}
+        self.favicon_contents: dict[HttpUrl, bytes | None] = {}
         self.language = args.lang
         self.description = args.description
         self.long_description = args.long_description
@@ -933,7 +935,7 @@ class Converter:
         for favicon_url in self.favicon_urls:
             if (
                 icon := _retrieve_icon_from_existing_content(
-                    favicon_url.value, self.favicon_contents[favicon_url]
+                    favicon_url.value, self.favicon_contents.get(favicon_url)
                 )
             ) is not None:
                 # Favicon found in WARC
