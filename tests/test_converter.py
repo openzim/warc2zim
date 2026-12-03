@@ -150,3 +150,94 @@ def test_update_stats_throttling(tmp_path, monkeypatch):
     conv.processed_records = 30
     conv.update_stats()
     assert json.loads(stats_file.read_text()) == {"processed": 30, "total": 100}
+
+
+def _parse_args(tmp_path, *extra_args):
+    return _create_arguments_parser().parse_args(
+        ["--name", "test", "--output", str(tmp_path), *extra_args]
+    )
+
+
+def test_zim_exclude_regex_defaults(tmp_path):
+    args = _parse_args(tmp_path)
+    assert args.zim_exclude_regex == []
+    assert args.ignore_default_zim_exclude_regex is False
+
+
+def test_zim_exclude_regex_is_repeatable_and_compiled(tmp_path):
+    args = _parse_args(
+        tmp_path,
+        "--zim-exclude-regex",
+        r"^-/example\.com/ads/",
+        "--zim-exclude-regex",
+        r"/tracking$",
+    )
+    assert [regex.pattern for regex in args.zim_exclude_regex] == [
+        r"^-/example\.com/ads/",
+        r"/tracking$",
+    ]
+
+
+def test_zim_exclude_regex_rejects_invalid_regex(tmp_path):
+    with pytest.raises(SystemExit):
+        _parse_args(tmp_path, "--zim-exclude-regex", "[")
+
+
+def test_default_zim_exclude_regex(tmp_path):
+    conv = Converter(_parse_args(tmp_path))
+    assert conv.is_zim_path_excluded(
+        ZimPath("-/challenges.cloudflare.com/cdn-cgi/challenge-platform")
+    )
+    assert not conv.is_zim_path_excluded(ZimPath("-/example.com/"))
+    assert not conv.is_zim_path_excluded(
+        ZimPath("-/example.com/challenges.cloudflare.com")
+    )
+
+
+def test_ignore_default_zim_exclude_regex(tmp_path):
+    conv = Converter(_parse_args(tmp_path, "--ignore-default-zim-exclude-regex"))
+    assert not conv.is_zim_path_excluded(
+        ZimPath("-/challenges.cloudflare.com/cdn-cgi/challenge-platform")
+    )
+
+
+def test_custom_zim_exclude_regex(tmp_path):
+    conv = Converter(
+        _parse_args(
+            tmp_path,
+            "--zim-exclude-regex",
+            r"^-/example\.com/private/",
+        )
+    )
+    assert conv.is_zim_path_excluded(ZimPath("-/example.com/private/page"))
+    assert not conv.is_zim_path_excluded(ZimPath("-/example.com/public/page"))
+
+
+def test_custom_zim_exclude_regex_with_ignored_defaults(tmp_path):
+    conv = Converter(
+        _parse_args(
+            tmp_path,
+            "--ignore-default-zim-exclude-regex",
+            "--zim-exclude-regex",
+            r"^-/example\.com/private/",
+        )
+    )
+    assert not conv.is_zim_path_excluded(
+        ZimPath("-/challenges.cloudflare.com/cdn-cgi/challenge-platform")
+    )
+    assert conv.is_zim_path_excluded(ZimPath("-/example.com/private/page"))
+
+
+def test_main_page_is_never_excluded(tmp_path):
+    conv = Converter(
+        _parse_args(
+            tmp_path,
+            "--url",
+            "https://example.com/",
+            "--zim-exclude-regex",
+            r"^-/example\.com/",
+        )
+    )
+    assert conv.main_path is not None
+    assert not conv.is_zim_path_excluded(conv.main_path)
+    assert conv.is_zim_path_excluded(ZimPath("-/example.com/other"))
