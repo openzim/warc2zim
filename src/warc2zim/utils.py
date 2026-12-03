@@ -8,10 +8,12 @@ import re
 from datetime import date, datetime
 from email.message import Message
 from http import HTTPStatus
+from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup
 from warcio.recordloader import ArcWarcRecord
 from zimscraperlib.filesystem import get_content_mimetype
+from zimscraperlib.rewriting.url_rewriting import ZimPath
 
 from warc2zim.__about__ import __version__
 from warc2zim.constants import ALLOWED_OVERRIDE_MIMES, HTML_TYPES, logger
@@ -35,6 +37,20 @@ ENCODING_RE = re.compile(
 )
 
 SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
+
+MAX_ZIM_DIRENT_BYTES = 65534
+MAX_ZIM_PATH_BYTES = MAX_ZIM_DIRENT_BYTES - 1
+LOG_URL_PREVIEW_LEN = 120
+
+INLINE_DATA_SEP_RE = re.compile(r";base64,", re.IGNORECASE)
+INLINE_DATA_PREFIX_RE = re.compile(
+    r"(?:^|/)"
+    r"(?:application|audio|font|image|message|model|multipart|text|video)"
+    r"/[a-z0-9!#$&^_.+-]+"
+    r"(?:;[^;/]+)*$",
+    re.IGNORECASE,
+)
+INLINE_DATA_PAYLOAD_RE = re.compile(r"^(?:[A-Za-z0-9+/=_-]|%[0-9A-Fa-f]{2}|\s)+$")
 
 DEFAULT_ENCODING_ALIASES = {
     "ansi": "windows-1252",
@@ -356,3 +372,51 @@ def get_record_content(record: ArcWarcRecord) -> bytes:
         return stream.read()
     else:
         return record.content_stream().read()
+
+
+def truncate_url_for_log(url: str, max_len: int = LOG_URL_PREVIEW_LEN) -> str:
+    """Return a short preview of a URL for log messages."""
+    if len(url) <= max_len:
+        return url
+    return f"{url[:max_len]}..."
+
+
+def is_inline_data_url(url: str) -> bool:
+    """Return True if url appears to be inline base64 data masquerading as a link.
+
+    Covers both bare unprefixed data URIs (e.g. 'image/jpeg;base64,/9j/...')
+    and values resolved onto an HTTP(S) URL by a browser/crawler
+    (e.g. 'https://example.com/node/image/jpeg;base64,/9j/...').
+    """
+    stripped = url.strip()
+    if not stripped:
+        return False
+    if stripped.lower().startswith("data:"):
+        return True
+    path = urlsplit(stripped).path
+    parts = INLINE_DATA_SEP_RE.split(path, maxsplit=1)
+    if len(parts) != 2:  # noqa: PLR2004
+        return False
+    prefix, payload = parts
+    if not INLINE_DATA_PREFIX_RE.search(prefix):
+        return False
+    return bool(payload.strip()) and bool(INLINE_DATA_PAYLOAD_RE.match(payload))
+
+
+def is_zim_path_too_long(zim_path: ZimPath) -> bool:
+    """Return True if zim_path exceeds libzim's PathTitleTinyString path limit."""
+    return len(zim_path.value.encode("utf-8")) > MAX_ZIM_PATH_BYTES
+
+
+def truncate_dirent_title(path: str, title: str) -> str:
+    """Ensure `path + '\\0' + title` fits within libzim's TinyString limit."""
+    if not title or title == path:
+        return title
+    path_bytes = len(path.encode("utf-8"))
+    max_title_bytes = MAX_ZIM_DIRENT_BYTES - path_bytes - 1
+    if max_title_bytes <= 0:
+        return ""
+    title_bytes = title.encode("utf-8")
+    if len(title_bytes) <= max_title_bytes:
+        return title
+    return title_bytes[:max_title_bytes].decode("utf-8", errors="ignore")

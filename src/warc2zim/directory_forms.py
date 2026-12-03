@@ -15,6 +15,13 @@ from __future__ import annotations
 
 from zimscraperlib.rewriting.url_rewriting import REPLAY_MARKER, ZimPath
 
+from warc2zim.constants import logger
+from warc2zim.utils import (
+    MAX_ZIM_PATH_BYTES,
+    is_zim_path_too_long,
+    truncate_url_for_log,
+)
+
 # Stands for the trailing-slash form of a directory, as opposed to the name of
 # its default document.
 SLASH_FORM = "/"
@@ -152,6 +159,13 @@ def synthesise_redirects(
             continue
         for member in members:
             if member not in occupied:
-                redirects[ZimPath(member)] = ZimPath(target)
+                member_path = ZimPath(member)
+                if is_zim_path_too_long(member_path):
+                    logger.warning(
+                        f"Skipping directory redirect whose path exceeds "
+                        f"{MAX_ZIM_PATH_BYTES} bytes: {truncate_url_for_log(member)}"
+                    )
+                    continue
+                redirects[member_path] = ZimPath(target)
 
     return redirects
