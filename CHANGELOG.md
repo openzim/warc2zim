@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Stop ignoring `response` records with a `4xx`/`5xx` HTTP status when they carry real content ; browsers render such bodies exactly like a `200`, so there is no reason to drop them (#506)
 - Resolve a WARC revisit's actual payload and rewrite it fresh for its own ZIM path, instead of representing it as a ZIM alias or redirect ; neither is safe in general, since a revisit only asserts byte-identical payloads, not that the two URLs are interchangeable for a reader (#507)
 - Replace unmaintained `brotlipy` with `brotlicffi` for Brotli decompression (#501)
+- Drop the `python-dateutil` dependency, parsing `WARC-Date` with `datetime.fromisoformat` instead ; it has handled the forms WARC 1.0 and 1.1 allow since Python 3.11, and the pin to `python-dateutil==4.0.0` made warc2zim impossible to install alongside anything in the `boto3` ecosystem, since every `botocore` requires `python-dateutil<3.0.0` (#518)
 
 ### Fixed
 

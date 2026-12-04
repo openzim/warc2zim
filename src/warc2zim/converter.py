@@ -36,7 +36,6 @@ import requests
 
 # from zimscraperlib import getLogger
 from bs4 import BeautifulSoup
-from dateutil import parser
 from jinja2 import Environment, PackageLoader
 from warcio import ArchiveIterator
 from warcio.recordloader import ArcWarcRecord
@@ -74,6 +73,7 @@ from warc2zim.utils import (
     get_status_code,
     get_version,
     parse_title,
+    parse_warc_date,
     set_encoding_aliases,
     status_code_is_processable_redirect,
 )
@@ -564,7 +564,7 @@ class Converter:
 
             # update warc_start/warc_end based on WARC-Date header
             if record.rec_headers["WARC-Date"]:
-                record_date = parser.isoparse(record.rec_headers["WARC-Date"]).date()
+                record_date = parse_warc_date(record.rec_headers["WARC-Date"])
                 if self.warc_start is None or self.warc_start > record_date:
                     self.warc_start = record_date
                 if self.warc_end is None or self.warc_end < record_date:

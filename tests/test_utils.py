@@ -2,6 +2,7 @@ import io
 import json
 from collections.abc import Generator
 from dataclasses import dataclass
+from datetime import date
 from email.message import Message
 from http import HTTPStatus
 from pathlib import Path
@@ -17,6 +18,7 @@ from warc2zim.utils import (
     get_encoding_by_alias,
     get_record_content,
     get_record_mime_type,
+    parse_warc_date,
     remove_unicode_surrogates,
     set_encoding_aliases,
     to_string,
@@ -834,3 +836,50 @@ def test_get_record_content_brotli_from_warc():
                     found = True
                     break
     assert found
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        # WARC 1.0: the only form the spec requires
+        ("2026-12-04T13:41:16Z", date(2026, 12, 4)),
+        # WARC 1.1 also allows fractional seconds, of any precision
+        ("2026-12-04T13:41:16.4Z", date(2026, 12, 4)),
+        ("2026-12-04T13:41:16.433Z", date(2026, 12, 4)),
+        ("2026-12-04T13:41:16.123456Z", date(2026, 12, 4)),
+        ("2026-12-04T13:41:16.123456789Z", date(2026, 12, 4)),
+        # forms seen from various writers
+        ("2026-12-04T13:41:16+00:00", date(2026, 12, 4)),
+        ("2026-12-04T13:41:16.433+00:00", date(2026, 12, 4)),
+        ("2026-12-04T13:41:16", date(2026, 12, 4)),
+        ("2026-12-04", date(2026, 12, 4)),
+        # a lowercase z is not allowed by either WARC spec, but is accepted since
+        # python-dateutil used to accept it and it costs nothing
+        ("2026-12-04T13:41:16z", date(2026, 12, 4)),
+    ],
+)
+def test_parse_warc_date(value, expected):
+    assert parse_warc_date(value) == expected
+
+
+def test_parse_warc_date_keeps_the_local_day_of_an_offset():
+    """The date is taken as written, not shifted to UTC
+
+    This matches what python-dateutil's isoparse did, so WARC start/end metadata
+    is unchanged by dropping that dependency.
+    """
+    assert parse_warc_date("2026-12-04T01:30:00+05:00") == date(2026, 12, 4)
+    assert parse_warc_date("2026-12-04T23:30:00-05:00") == date(2026, 12, 4)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        "not a date",
+        "20261204134116",  # ISO 8601 basic format, which isoparse rejected too
+    ],
+)
+def test_parse_warc_date_rejects_what_it_cannot_parse(value):
+    with pytest.raises(ValueError):
+        parse_warc_date(value)
