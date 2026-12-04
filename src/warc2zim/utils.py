@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import html
 import re
+from datetime import date, datetime
 from email.message import Message
 from http import HTTPStatus
 
@@ -74,6 +75,21 @@ def get_encoding_by_alias(alias: str) -> str:
     """Get the encoding method for alias."""
     key = normalize_encoding_name(alias).lower().strip()
     return ENCODING_ALIASES.get(key, key)
+
+
+def parse_warc_date(value: str) -> date:
+    """The date part of a WARC-Date header
+
+    WARC 1.0 specifies `YYYY-MM-DDThh:mm:ssZ` and WARC 1.1 also allows fractional
+    seconds ; `datetime.fromisoformat` has handled both, including the `Z` suffix,
+    since Python 3.11.
+
+    It differs from python-dateutil's `isoparse` on one form: a lowercase `z`,
+    which neither WARC spec allows but which costs nothing to accept.
+    """
+    if value.endswith("z"):
+        value = f"{value[:-1]}Z"
+    return datetime.fromisoformat(value).date()
 
 
 def get_version():
