@@ -265,6 +265,11 @@ class Converter:
         self.response_locations: dict[ZimPath, ResponseLocation] = {}
         # target ZIM path of a revisit, to resolve a revisit-of-revisit chain
         self.revisit_targets: dict[ZimPath, ZimPath] = {}
+        # Revisits whose target's response had not been read yet when the revisit
+        # itself was processed. Resolved once the record loop is over, when
+        # response_locations and revisit_targets are both complete. Bounded by the
+        # number of out-of-order revisits, not by the number of responses.
+        self.deferred_revisits: list[tuple[ZimPath, ZimPath]] = []
         self.expected_zim_items: set[ZimPath] = set()
         self.redirections: dict[ZimPath, ZimPath] = {}
         self.missing_zim_paths: set[ZimPath] | None = set() if args.verbose else None
@@ -508,6 +513,8 @@ class Converter:
                 self.update_stats()
 
         self.update_stats(force=True)
+
+        self.process_deferred_revisits()
 
         # process redirects
         for redirect_source, redirect_target in self.redirections.items():
@@ -1099,9 +1106,15 @@ class Converter:
         # response, at its own path (neither the two URLs' content nor their
         # relative-link depth are guaranteed to be interchangeable)
         refers_to_uri = record.rec_headers["WARC-Refers-To-Target-URI"]
-        if not refers_to_uri or refers_to_uri == url:
+        if not refers_to_uri:
             return
         target_zim_path = ArticleUrlRewriter.normalize(HttpUrl(refers_to_uri))
+        # Compare normalized paths rather than raw URLs: a fuzzy rule that redacts
+        # part of the URL can make a revisit and its target collapse onto a single
+        # ZIM path, and recording a path as its own revisit target makes
+        # resolve_revisit_payload loop.
+        if target_zim_path == item_zim_path:
+            return
         if (
             item_zim_path in self.revisit_target_paths
             and item_zim_path not in self.revisit_targets
@@ -1109,14 +1122,39 @@ class Converter:
             self.revisit_targets[item_zim_path] = target_zim_path
         resolved_record = self.resolve_revisit_payload(target_zim_path)
         if resolved_record is None:
-            logger.warning(
-                f"Unable to resolve payload for revisit {item_zim_path.value} "
-                f"(refers to {target_zim_path.value}) ; skipping"
-            )
+            # The target's response may simply not have been read yet: with more
+            # than one worker each writes its own WARC file, so a revisit can
+            # precede the response it refers to. Retry after the record loop.
+            self.deferred_revisits.append((item_zim_path, target_zim_path))
             return
         self.add_payload_item(
             item_zim_path, resolved_record, get_record_url(resolved_record)
         )
+
+    def process_deferred_revisits(self):
+        """Resolve the revisits whose target's response was read after them.
+
+        response_locations and revisit_targets are only complete once every record
+        has been read, so a revisit preceding its target's response cannot be
+        resolved in place. Retrying here costs two ZIM paths per such revisit,
+        instead of buffering a location for every response in the WARCs.
+        """
+        if not self.deferred_revisits:
+            return
+        logger.debug(f"Resolving {len(self.deferred_revisits)} deferred revisit(s)")
+        for item_zim_path, target_zim_path in self.deferred_revisits:
+            if item_zim_path in self.added_zim_items:
+                continue
+            resolved_record = self.resolve_revisit_payload(target_zim_path)
+            if resolved_record is None:
+                logger.warning(
+                    f"Unable to resolve payload for revisit {item_zim_path.value} "
+                    f"(refers to {target_zim_path.value}) ; skipping"
+                )
+                continue
+            self.add_payload_item(
+                item_zim_path, resolved_record, get_record_url(resolved_record)
+            )
 
     def resolve_revisit_payload(self, target_zim_path: ZimPath) -> ArcWarcRecord | None:
         """Resolve a revisit's payload by re-reading the record it refers to.
@@ -1124,7 +1162,17 @@ class Converter:
         Follows a chain of revisits-of-revisits if needed.
         """
         current = target_zim_path
+        # Guard against a cycle. A fuzzy rule that redacts part of the URL can make
+        # several distinct resources share one ZIM path, so a revisit chain is not
+        # guaranteed to be acyclic even with the self-reference check above.
+        seen: set[ZimPath] = set()
         while current not in self.response_locations:
+            if current in seen:
+                logger.warning(
+                    f"Cyclic revisit chain reached at {current.value} ; skipping"
+                )
+                return None
+            seen.add(current)
             next_target = self.revisit_targets.get(current)
             if next_target is None:
                 return None

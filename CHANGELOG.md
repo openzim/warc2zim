@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Fix `AttributeError` when the seed URL is not HTML and `--favicon` is passed (#442)
+- Resolve a WARC revisit whose target's `response` record is only read later, instead of dropping it with a warning ; this happens routinely with several crawler workers, since each writes its own WARC file while the dedup index is shared, and the page was silently missing from the ZIM while the conversion still exited 0 (#516)
+- Stop `resolve_revisit_payload` from looping forever when a revisit chain is cyclic, which a fuzzy rule redacting part of a URL can cause by making several resources share a single ZIM path (#516)
 - Fix progress computation when using `--progress-file`: rename `written` to `processed`, compute `total` records during the initial metadata collection pass, and throttle progress file writes to at most once every 5 seconds (#440)
 
 ## [2.4.0] - 2026-11-23

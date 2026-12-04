@@ -449,6 +449,90 @@ class TestWarc2Zim:
             zim_output, REPLAY_MARKER + "example.com/orphan-revisit"
         )
 
+    def test_revisit_preceding_its_target_response(self, tmp_path):
+        """A revisit must still resolve when its target's response is only read
+        later -- which happens routinely with several crawler workers, since each
+        writes its own WARC file and the dedup index is updated before a record is
+        flushed to disk."""
+        page_a = b"<html><body>shared payload</body></html>"
+
+        # first file: the revisit, pointing at a response living in the second file
+        with open(tmp_path / "crawl-0.warc.gz", "wb") as output:
+            writer = WARCWriter(output, gzip=True)
+            home_html = b"<html><body>home</body></html>"
+            writer.write_record(
+                writer.create_warc_record(
+                    "https://example.com/",
+                    "response",
+                    http_headers=StatusAndHeaders(
+                        "HTTP/1.1 200 OK",
+                        [
+                            ("Content-Type", "text/html; charset=utf-8"),
+                            ("Content-Length", str(len(home_html))),
+                        ],
+                    ),
+                    payload=io.BytesIO(home_html),
+                )
+            )
+            writer.write_record(
+                writer.create_revisit_record(
+                    "https://example.com/page-b",
+                    "sha1:3I42H3S6NNFQ2MSVX7XZKYAYSCX5QBYJ",
+                    "https://example.com/page-a",
+                    "2026-01-01T00:00:00Z",
+                    http_headers=StatusAndHeaders(
+                        "HTTP/1.1 200 OK",
+                        [("Content-Type", "text/html; charset=utf-8")],
+                    ),
+                )
+            )
+
+        # second file: the response the revisit above refers to
+        with open(tmp_path / "crawl-1.warc.gz", "wb") as output:
+            writer = WARCWriter(output, gzip=True)
+            writer.write_record(
+                writer.create_warc_record(
+                    "https://example.com/page-a",
+                    "response",
+                    http_headers=StatusAndHeaders(
+                        "HTTP/1.1 200 OK",
+                        [
+                            ("Content-Type", "text/html; charset=utf-8"),
+                            ("Content-Length", str(len(page_a))),
+                        ],
+                    ),
+                    payload=io.BytesIO(page_a),
+                )
+            )
+
+        zim_file = "revisit-out-of-order.zim"
+        main(
+            [
+                str(tmp_path / "crawl-0.warc.gz"),
+                str(tmp_path / "crawl-1.warc.gz"),
+                "--output",
+                str(tmp_path),
+                "--zim-file",
+                zim_file,
+                "--name",
+                "revisit-out-of-order",
+                "--lang",
+                "eng",
+                "--url",
+                "https://example.com/",
+            ]
+        )
+
+        zim_output = tmp_path / zim_file
+        # the revisit must have become an item of its own, carrying the payload of
+        # the response that was only read afterwards
+        assert b"shared payload" in self.get_article(
+            zim_output, REPLAY_MARKER + "example.com/page-b"
+        )
+        assert b"shared payload" in self.get_article(
+            zim_output, REPLAY_MARKER + "example.com/page-a"
+        )
+
     def test_skip_self_redirect(self, tmp_path):
         zim_output = "self-redir.zim"
         main(
