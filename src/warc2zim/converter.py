@@ -55,7 +55,11 @@ from zimscraperlib.zim.creator import Creator
 
 import warc2zim.utils as warc2zim_utils
 from warc2zim.cdxj_indexer import buffering_record_iter, iter_file_or_dir
-from warc2zim.constants import HTML_TYPES, logger
+from warc2zim.constants import (
+    DEFAULT_ZIM_EXCLUDE_REGEXES,
+    HTML_TYPES,
+    logger,
+)
 from warc2zim.icon_finder import (
     Icon,
     favicon_from_pages_jsonl,
@@ -252,6 +256,15 @@ class Converter:
         self.crawler_favicon_url: HttpUrl | None = None
 
         self.include_domains = args.include_domains
+        default_zim_exclude_regexes = (
+            []
+            if args.ignore_default_zim_exclude_regex
+            else [re.compile(regex) for regex in DEFAULT_ZIM_EXCLUDE_REGEXES]
+        )
+        self.zim_exclude_regexes: list[re.Pattern[str]] = [
+            *default_zim_exclude_regexes,
+            *(args.zim_exclude_regex or []),
+        ]
 
         self.custom_css = args.custom_css
 
@@ -331,6 +344,15 @@ class Converter:
             json.dump(
                 {"processed": self.processed_records, "total": self.total_records}, fh
             )
+
+    def is_zim_path_excluded(self, zim_path: ZimPath) -> bool:
+        """Whether this ZIM path matches one of the configured exclusion regexes.
+
+        The main page is always kept, so a broad custom regex cannot remove it.
+        """
+        if self.main_path is not None and zim_path == self.main_path:
+            return False
+        return any(regex.search(zim_path.value) for regex in self.zim_exclude_regexes)
 
     def add_custom_css_item(self):
         if re.match(r"^https?\://", self.custom_css):
@@ -577,6 +599,10 @@ class Converter:
                 continue
 
             zim_path = ArticleUrlRewriter.normalize(HttpUrl(url))
+
+            if self.is_zim_path_excluded(zim_path):
+                logger.debug(f"Skipping excluded ZIM path {zim_path.value}")
+                continue
 
             if record.rec_type == "revisit":
                 refers_to_uri = record.rec_headers["WARC-Refers-To-Target-URI"]
@@ -1194,6 +1220,10 @@ class Converter:
         Used both for a genuine `response` record and for a `revisit` record whose
         actual payload has been resolved from elsewhere in the WARC(s).
         """
+        if self.is_zim_path_excluded(item_zim_path):
+            logger.debug(f"Skipping excluded ZIM path {item_zim_path.value}")
+            return
+
         status_code = get_status_code(record)
         if not isinstance(status_code, HTTPStatus):
             logger.warning(
@@ -1234,6 +1264,9 @@ class Converter:
         download_path = self.get_download_zim_path(
             record, item_zim_path, payload_item.mimetype
         )
+        if download_path and self.is_zim_path_excluded(download_path):
+            logger.debug(f"Skipping excluded download path {download_path.value}")
+            download_path = None
         if download_path:
             payload_item.path = download_path.value
 

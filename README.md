@@ -132,6 +132,18 @@ If main page is on a subdomain, `https://subdomain1.example.com/` and only URLs 
 warc2zim myarchive.warc --name myarchive -i subdomain1.example.com -i subdomain2.example.com -u https://subdomain1.example.com/starting/page.html
 ```
 
+### ZIM entry exclusion
+
+Some URLs captured in the WARC are just interstitials and are not useful in a ZIM, such as `challenges.cloudflare.com` challenge pages. warc2zim excludes them by default.
+
+Use `--zim-exclude-regex` to exclude additional ZIM paths. The option can be repeated, and each value is a regex matched against the full normalized ZIM path, including warc2zim's internal `-/` replay prefix:
+
+```
+warc2zim myarchive.warc --name myarchive -u https://example.com/ --zim-exclude-regex '^-/example\.com/ads/'
+```
+
+Default exclusions can be disabled with `--ignore-default-zim-exclude-regex`; regexes passed with `--zim-exclude-regex` are still applied. The main page is never excluded.
+
 ### Custom CSS
 
 `--custom-css` allows passing an URL or a path to a CSS file that gets added to the ZIM and gets included on **every HTML article** at the very end of `</head>` (if it exists).

@@ -1,11 +1,20 @@
 #!/usr/bin/env python
 # vim: ai ts=4 sts=4 et sw=4 nu
 
+import re
 import sys
-from argparse import ArgumentParser
+from argparse import ArgumentParser, ArgumentTypeError
 
 from warc2zim.converter import Converter
 from warc2zim.utils import get_version
+
+
+def _compile_regex(value: str) -> re.Pattern[str]:
+    """Compile a regex CLI argument, reporting invalid patterns to argparse."""
+    try:
+        return re.compile(value)
+    except re.error as exc:
+        raise ArgumentTypeError(f"invalid regex {value!r}: {exc}") from exc
 
 
 def _create_arguments_parser() -> ArgumentParser:
@@ -33,6 +42,24 @@ def _create_arguments_parser() -> ArgumentParser:
         action="append",
         help="Limit ZIM file to URLs from only certain domains. "
         "If not set, all URLs in the input WARCs are included.",
+    )
+
+    parser.add_argument(
+        "--zim-exclude-regex",
+        action="append",
+        type=_compile_regex,
+        default=[],
+        help="Regex of ZIM paths to not include in the ZIM. Can be repeated. "
+        "It is matched against the full normalized ZIM path, including the "
+        "internal `-/` replay prefix.",
+    )
+
+    parser.add_argument(
+        "--ignore-default-zim-exclude-regex",
+        action="store_true",
+        default=False,
+        help="Do not apply the default ZIM path exclusion regexes. "
+        "Regexes passed with --zim-exclude-regex are still applied.",
     )
 
     parser.add_argument(
