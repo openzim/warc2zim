@@ -17,6 +17,7 @@ import warc2zim.utils as warc2zim_utils
 from warc2zim.utils import (
     get_encoding_by_alias,
     get_record_content,
+    get_record_encoding,
     get_record_mime_type,
     parse_warc_date,
     remove_unicode_surrogates,
@@ -505,6 +506,72 @@ def test_encoding_regex_with_strange_dashes(text, expected):
     match = warc2zim_utils.ENCODING_RE.search(text)
     assert match
     assert match.group("encoding") == expected
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("text/html; charset=hz-gb-2312", "hz-gb-2312"),
+        ("text/html; charset=mac-cyrillic", "mac-cyrillic"),
+        ('<meta charset="mac-cyrillic" />', "mac-cyrillic"),
+        ("charset='x-sjis'", "x-sjis"),
+        ("charset=X-SJIS", "X-SJIS"),
+    ],
+)
+def test_encoding_regex_with_lowercase_x_y_z(text, expected):
+    match = warc2zim_utils.ENCODING_RE.search(text)
+    assert match
+    assert match.group("encoding") == expected
+
+
+@pytest.mark.parametrize(
+    "charset_decl",
+    [
+        '<meta charset="mac-cyrillic" />',
+        "<meta http-equiv='content-type' content='text/html; charset=mac-cyrillic'>",
+    ],
+)
+def test_decode_html_header_with_lowercase_x_y_z(charset_decl):
+    content = "Привет"
+    encoded = (
+        f"<html><head>{charset_decl}</head><body>{content}</body></html>"
+    ).encode("mac-cyrillic")
+    result = to_string(
+        encoded,
+        None,
+        [],
+        1024,
+        ignore_http_header_charsets=False,
+        ignore_content_header_charsets=False,
+    )
+    assert content in result
+
+
+def test_decode_http_header_with_lowercase_x_y_z():
+    content = "Привет"
+    record = ArcWarcRecord(
+        "warc",
+        "response",
+        StatusAndHeaders("WARC/1.1", headers=[]),
+        io.BytesIO(b""),
+        StatusAndHeaders(
+            "HTTP/1.1 200 OK",
+            headers=[("Content-Type", "text/html; charset=mac-cyrillic")],
+        ),
+        "application/http; msgtype=response",
+        0,
+    )
+    http_encoding = get_record_encoding(record)
+    assert http_encoding == "mac-cyrillic"
+    result = to_string(
+        content.encode("mac-cyrillic"),
+        http_encoding,
+        [],
+        1024,
+        ignore_http_header_charsets=False,
+        ignore_content_header_charsets=True,
+    )
+    assert result == content
 
 
 @pytest.mark.parametrize(
