@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Write the ZIM `Source` metadata ; `--source` was parsed and then never used, and the metadata list omitted the field, so no released version has ever written it — a recipe could pass the flag, see it in warc2zim's own log, and get a ZIM with no `Source` key (#521)
 - Fix `AttributeError` when the seed URL is not HTML and `--favicon` is passed (#442)
 - Resolve a WARC revisit whose target's `response` record is only read later, instead of dropping it with a warning ; this happens routinely with several crawler workers, since each writes its own WARC file while the dedup index is shared, and the page was silently missing from the ZIM while the conversion still exited 0 (#516)
 - Stop `resolve_revisit_payload` from looping forever when a revisit chain is cyclic, which a fuzzy rule redacting part of a URL can cause by making several resources share a single ZIM path (#516)

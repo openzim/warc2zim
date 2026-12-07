@@ -153,7 +153,7 @@ class Converter:
             for tag in DEFAULT_TAGS + [tag.strip() for tag in args.tags.split(";")]
             if tag  # ignore empty tag
         }
-        self.source: str | None = str(args.source) if args.source else None or main_url
+        self.source: str | None = str(args.source) if args.source else main_url
         self.scraper = "warc2zim " + get_version()
         self.main_path = (
             ArticleUrlRewriter.normalize(HttpUrl(main_url)) if main_url else None
@@ -433,6 +433,7 @@ class Converter:
                     self.illustration
                 ),
                 Tags=(metadata.TagsMetadata(self.tags) if self.tags else None),
+                Source=(metadata.SourceMetadata(self.source) if self.source else None),
                 Scraper=metadata.ScraperMetadata(
                     ",".join(
                         filter(
