@@ -17,6 +17,7 @@ from zimscraperlib.zim.indexing import get_pdf_title
 from zimscraperlib.zim.items import StaticItem
 
 from warc2zim.constants import logger
+from warc2zim.images import CONVERTIBLE_IMAGE_MIMETYPES, WEBP_MIMETYPE, webp_for
 from warc2zim.rewriting import Rewriter
 from warc2zim.utils import remove_unicode_surrogates
 
@@ -73,6 +74,16 @@ class WARCPayloadItem(StaticItem):
             self.title = remove_unicode_surrogates(self.title)
         if isinstance(self.content, str):
             self.content = remove_unicode_surrogates(self.content)
+
+    def convert_to_webp(self, quality: int) -> None:
+        """Replace the picture by its WebP encoding when it is smaller"""
+        if self.mimetype not in CONVERTIBLE_IMAGE_MIMETYPES:
+            return
+        converted = webp_for(self.content, quality)
+        if converted is None:
+            return
+        self.content = converted
+        self.mimetype = WEBP_MIMETYPE
 
     def _get_pdf_title(self) -> str:
         """Extract a title from the PDF own metadata (title/author/subject)"""
