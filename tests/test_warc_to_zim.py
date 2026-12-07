@@ -937,6 +937,65 @@ class TestWarc2Zim:
         )
         assert b"real, renderable content" in res
 
+    def test_source_metadata_from_flag(self, tmp_path):
+        """--source is written to the ZIM Source metadata.
+
+        It used to be parsed and then dropped, so a recipe could pass it and get
+        a ZIM with no Source at all.
+        """
+        zim_file = "source-flag.zim"
+        main(
+            [
+                str(TEST_DATA_DIR / "example-response.warc"),
+                "--output",
+                str(tmp_path),
+                "--zim-file",
+                zim_file,
+                "--name",
+                "source-flag",
+                "--source",
+                "example.com",
+            ]
+        )
+        zim_output = tmp_path / zim_file
+        assert self.get_metadata(zim_output, "Source") == b"example.com"
+
+    def test_source_metadata_defaults_to_main_url(self, tmp_path):
+        """Without --source, the main URL is the source of the content."""
+        zim_file = "source-url.zim"
+        main(
+            [
+                str(TEST_DATA_DIR / "example-response.warc"),
+                "--output",
+                str(tmp_path),
+                "--zim-file",
+                zim_file,
+                "--name",
+                "source-url",
+                "--url",
+                "https://example.com/",
+            ]
+        )
+        zim_output = tmp_path / zim_file
+        assert self.get_metadata(zim_output, "Source") == b"https://example.com/"
+
+    def test_source_metadata_absent_without_either(self, tmp_path):
+        """Neither flag means no Source key, rather than an empty one."""
+        zim_file = "source-none.zim"
+        main(
+            [
+                str(TEST_DATA_DIR / "example-response.warc"),
+                "--output",
+                str(tmp_path),
+                "--zim-file",
+                zim_file,
+                "--name",
+                "source-none",
+            ]
+        )
+        zim_output = tmp_path / zim_file
+        assert "Source" not in Archive(zim_output).metadata
+
     def test_include_domains_favicon_and_language(self, tmp_path):
         zim_output = "spt.zim"
         main(
