@@ -2,10 +2,19 @@
 # vim: ai ts=4 sts=4 et sw=4 nu
 
 import sys
-from argparse import ArgumentParser
+from argparse import ArgumentParser, ArgumentTypeError
 
 from warc2zim.converter import Converter
+from warc2zim.directory_forms import parse_forms
 from warc2zim.utils import get_version
+
+
+def _parse_directory_redirect_forms(value: str) -> list[str]:
+    """parse_forms(), reporting a bad value as a usage error"""
+    try:
+        return parse_forms(value)
+    except ValueError as exc:
+        raise ArgumentTypeError(str(exc)) from exc
 
 
 def _create_arguments_parser() -> ArgumentParser:
@@ -171,6 +180,15 @@ def _create_arguments_parser() -> ArgumentParser:
             )
         },
         default={},
+    )
+
+    parser.add_argument(
+        "--directory-redirect-forms",
+        help="Forms a directory URL may take on the website, most canonical first,"
+        " e.g. `/,index.html`: every form missing from the ZIM gets a redirect to the"
+        " first one which is present. See README for details. Disabled by default.",
+        type=_parse_directory_redirect_forms,
+        default=[],
     )
 
     parser.add_argument(

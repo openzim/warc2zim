@@ -136,6 +136,29 @@ warc2zim myarchive.warc --name myarchive -i subdomain1.example.com -i subdomain2
 
 `--custom-css` allows passing an URL or a path to a CSS file that gets added to the ZIM and gets included on **every HTML article** at the very end of `</head>` (if it exists).
 
+### Directory URL forms
+
+A ZIM stores a directory URL exactly as the crawler requested it, and nothing answers the other forms of the same resource: a reference to one of them 404s in the ZIM although the website answered it — with a 301 between the slash-less and trailing-slash forms, with the very same 200 for the directory's default document. Javascript routinely builds such a URL at runtime, where nothing in the captured HTML reveals it.
+
+`--directory-redirect-forms` takes the forms a directory URL may take on the website, most canonical first: `/` stands for the trailing-slash form, anything else for the name of a default document. Every form missing from the ZIM then gets a redirect to the first form which is present.
+
+| option | ZIM holds | redirects created |
+|--|--|--|
+| `--directory-redirect-forms /,index.html` | `a/b/` | `a/b` and `a/b/index.html` → `a/b/` |
+| `--directory-redirect-forms index.html,/` | `a/b/index.html` | `a/b` and `a/b/` → `a/b/index.html` |
+| `--directory-redirect-forms /` | `a/b/` | `a/b` → `a/b/` |
+| `--directory-redirect-forms /,index.html` | `a/b` | `a/b/` and `a/b/index.html` → `a/b` |
+
+The slash-less form is always part of the list, implicitly and last: a listed form is the better target, since listing it is what states the website serves it.
+
+Which form a crawl captured is accidental — it requested the URLs the website linked to — hence the last row: a website linking to its directories without a trailing slash yields a ZIM holding only bare paths, and the redirects the server would have answered for the other forms are nowhere in the capture either.
+
+The list has to be website-specific, which is why there is no default: a server serving `index.html` may well 404 `index.htm`, and `index.php` is meaningless for a statically generated website, so a hardcoded list would mint entries for URLs which never existed on that host.
+
+Nothing is synthesised for a form the ZIM already holds, as an item or as a captured redirect, so a website genuinely serving different content at `/a/b` and `/a/b/` is unaffected: the crawl captured both, neither is missing.
+
+A trailing-slash path, and one named after a listed default document, are directories by their shape. A slash-less one needs evidence, being otherwise indistinguishable from a file: it is taken for a directory only when the capture shows it served as HTML, so it is a document rather than an asset, and its last segment carries no extension, so it is not a document the website named itself. So `style.css`, `about.html` and `/api/data` keep to themselves, and a URL with a query string is never a directory.
+
 ### Failed items
 
 When an item fails to be converted into the ZIM and `--verbose` flag is passed, the failed item content is stored on the filesystem for easier analysis. The directory where this file is saved can be customized with `--failed-items`. File name is a random UUID4 which is output in the logs.

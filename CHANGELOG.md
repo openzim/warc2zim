@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `--directory-redirect-forms` to redirect the forms of a directory URL the crawler did not request (the slash-less path, `index.html`, ...) to the one it did, instead of them 404'ing although the website answered them (#525)
+
 ### Changed
 
 - Stop ignoring `response` records with a `4xx`/`5xx` HTTP status when they carry real content ; browsers render such bodies exactly like a `200`, so there is no reason to drop them (#506)
