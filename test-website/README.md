@@ -14,6 +14,7 @@ It contains all kind of situations we currently cope with:
 - invalid inline CSS
 - invalid rule in a CSS file
 - JSONP scripts (loaded with a `callback` or `jsonp` query parameter)
+- web workers: classic, module, shared and blob-URL ones, each fetching a resource from inside the worker (see `web-workers.html`)
 
 
 ## How to use locally
