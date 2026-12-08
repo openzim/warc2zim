@@ -292,6 +292,7 @@ class TestWarc2Zim:
             "_zim_static/__wb_module_decl.js": "_zim_static/__wb_module_decl.js",
             "_zim_static/wombat.js": "_zim_static/wombat.js",
             "_zim_static/wombatSetup.js": "_zim_static/wombatSetup.js",
+            "_zim_static/wombatWorkers.js": "_zim_static/wombatWorkers.js",
         }
 
         zim_fh = Archive(zim_output)

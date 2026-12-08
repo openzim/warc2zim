@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <title>Web workers</title>
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32x32.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="./icons/favicon-16x16.png">
+  <link rel="manifest" href="./icons/site.webmanifest">
+  <link rel="shortcut icon" href="./icons/favicon.ico">
+  <style>
+    .status {
+      color: red;
+    }
+
+    .status.green {
+      color: green;
+    }
+  </style>
+</head>
+
+<body>
+
+  <h2>Web workers</h2>
+
+  <p>
+    Tracks <a href="https://github.com/openzim/warc2zim/issues/231">openzim/warc2zim#231</a>. A web worker never runs
+    the page's head insert, so wombat is not set up in its scope unless something else does it: every URL a worker
+    asks for (<code>fetch</code>, <code>XMLHttpRequest</code>, <code>importScripts</code>, <code>Request</code>, the
+    Cache API) then stays an original URL, which is not a ZIM path. This is what breaks in-ZIM search on every
+    mkdocs-material site, since mkdocs-material searches in a worker.
+  </p>
+
+  <p>
+    Each worker below asks for <a href="./workers/payload.txt"><code>workers/payload.txt</code></a> and posts the
+    answer back, so each line reads "This is working OK" only if the URL was resolved to its ZIM entry. The variants
+    are not redundant: they differ in how the worker is created and in which API it uses, and each of those is handled
+    by a different piece of the chain.
+  </p>
+
+  <p>
+    All eleven lines pass on this live website, so a red one is always a conversion problem. At the time of writing,
+    01a to 01d and 04 are the cases the stored worker bootstrap covers, 03a only checks that a blob worker still
+    starts, and 01e, 02a, 02b, 03b and 03c are known gaps (see the <a
+      href="https://github.com/openzim/warc2zim/issues/231#issuecomment-7496315066">blob worker analysis</a>). A line
+    that says "This is not working" also reports why, and the browser console has wombat's own rewriting logs.
+  </p>
+
+  <p>
+    01a. Classic worker from a stored script, absolute URL with <code>fetch()</code>:
+    <span class="status" id="span01a">This is not working</span>
+  </p>
+
+  <p>
+    01b. Classic worker from a stored script, URL relative to the worker script:
+    <span class="status" id="span01b">This is not working</span>
+  </p>
+
+  <p>
+    01c. Classic worker from a stored script, loading a second script with <code>importScripts()</code>:
+    <span class="status" id="span01c">This is not working</span>
+  </p>
+
+  <p>
+    01d. Classic worker from a stored script, using <code>XMLHttpRequest</code> instead of <code>fetch()</code>:
+    <span class="status" id="span01d">This is not working</span>
+  </p>
+
+  <p>
+    01e. Classic worker from a stored script which never mentions <code>self</code>, <code>globalThis</code> or
+    <code>location</code>, so the JS rewriter emits no globals prelude for it:
+    <span class="status" id="span01e">This is not working</span>
+  </p>
+
+  <p>
+    02a. Module worker (<code>{ type: "module" }</code>), which cannot use <code>importScripts()</code> at all:
+    <span class="status" id="span02a">This is not working</span>
+  </p>
+
+  <p>
+    02b. Module worker which statically imports a sibling module, as a bundled worker entry point does:
+    <span class="status" id="span02b">This is not working</span>
+  </p>
+
+  <p>
+    03a. Blob worker whose code is built at runtime and asks for nothing, to tell "the worker does not even start"
+    apart from "the worker starts but its URLs are not rewritten":
+    <span class="status" id="span03a">This is not working</span>
+  </p>
+
+  <p>
+    03b. Blob worker whose code is built at runtime, absolute URL with <code>fetch()</code>:
+    <span class="status" id="span03b">This is not working</span>
+  </p>
+
+  <p>
+    03c. Blob worker whose code is the text of a stored script, fetched at runtime, the way a bundler inlining its
+    worker chunk does:
+    <span class="status" id="span03c">This is not working</span>
+  </p>
+
+  <p>
+    04. Shared worker from a stored script, absolute URL with <code>fetch()</code>:
+    <span class="status" id="span04">This is not working</span>
+  </p>
+
+  <script>
+    // Timeout after which a worker that never answers is called out as such,
+    // instead of leaving the line on its default "This is not working" text.
+    const WORKER_TIMEOUT_MS = 10000;
+
+    function report(id, ok, detail) {
+      const span = document.getElementById(id);
+      if (span.dataset.reported) {
+        return;
+      }
+      span.dataset.reported = "yes";
+      if (ok) {
+        span.innerHTML = "This is working OK";
+        span.classList.add("green");
+      } else {
+        span.innerHTML = "This is not working (" + detail + ")";
+      }
+    }
+
+    function handleAnswer(id, data) {
+      if (data && data.ok === true && data.text === "This is working OK") {
+        report(id, true);
+      } else {
+        report(id, false, (data && data.text) || "unexpected answer from the worker");
+      }
+    }
+
+    // `messageTarget` is the worker itself for a dedicated worker, and the port
+    // for a shared one.
+    function watch(id, worker, messageTarget) {
+      const target = messageTarget || worker;
+      target.addEventListener("message", (event) => handleAnswer(id, event.data));
+      // A MessagePort only delivers its queued messages once started, unlike a
+      // dedicated worker, whose own port is started for us.
+      if (typeof target.start === "function") {
+        target.start();
+      }
+      worker.addEventListener("error", (event) =>
+        report(id, false, "worker error: " + (event.message || "see the console"))
+      );
+      setTimeout(() => report(id, false, "no answer from the worker"), WORKER_TIMEOUT_MS);
+    }
+
+    // Keeps a synchronous failure (a constructor throwing, a worker type the
+    // browser does not support) on its own line instead of aborting the rest.
+    function start(id, create) {
+      try {
+        create();
+      } catch (error) {
+        report(id, false, String(error));
+      }
+    }
+
+    function blobWorkerFrom(code) {
+      return new Worker(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
+    }
+
+    start("span01a", () => watch("span01a", new Worker("./workers/classic-absolute.js")));
+
+    start("span01b", () => watch("span01b", new Worker("./workers/classic-relative.js")));
+
+    start("span01c", () => watch("span01c", new Worker("./workers/classic-importscripts.js")));
+
+    start("span01d", () => watch("span01d", new Worker("./workers/classic-xhr.js")));
+
+    start("span01e", () => watch("span01e", new Worker("./workers/classic-no-globals.js")));
+
+    start("span02a", () =>
+      watch("span02a", new Worker("./workers/module-plain.js", { type: "module" }))
+    );
+
+    start("span02b", () =>
+      watch("span02b", new Worker("./workers/module-import.js", { type: "module" }))
+    );
+
+    start("span03a", () =>
+      watch(
+        "span03a",
+        blobWorkerFrom('self.postMessage({ ok: true, text: "This is working OK" });')
+      )
+    );
+
+    start("span03b", () =>
+      watch(
+        "span03b",
+        blobWorkerFrom(
+          'fetch("https://standard_netloc/workers/payload.txt")' +
+          '.then((response) => {' +
+          'if (!response.ok) { throw new Error("HTTP " + response.status); }' +
+          'return response.text();' +
+          '})' +
+          '.then((text) => self.postMessage({ ok: true, text: text.trim() }))' +
+          '.catch((error) => self.postMessage({ ok: false, text: String(error) }));'
+        )
+      )
+    );
+
+    start("span03c", () => {
+      fetch("./workers/blob-source.js")
+        .then((response) => {
+          if (!response.ok) {
+            throw new Error("HTTP " + response.status);
+          }
+          return response.text();
+        })
+        .then((code) => watch("span03c", blobWorkerFrom(code)))
+        .catch((error) => report("span03c", false, "could not read the worker code: " + error));
+    });
+
+    start("span04", () => {
+      const shared = new SharedWorker("./workers/shared.js");
+      watch("span04", shared, shared.port);
+    });
+  </script>
+
+</body>
+
+</html>
