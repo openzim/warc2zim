@@ -1,9 +1,10 @@
 """Synthesise redirects between the several URL forms of a directory resource.
 
 A ZIM stores a directory URL exactly as the crawler requested it, so nothing
-answers the other forms of the same resource: a reference to the slash-less
-path, or to the directory's default document, 404s in the ZIM although the live
-site answered it. See https://github.com/openzim/warc2zim/issues/525.
+answers the other forms of the same resource: a reference to one of them 404s in
+the ZIM although the live site answered it. Which form the crawl captured is
+accidental -- it requested the URLs the site linked to -- so the gap can be in
+either direction. See https://github.com/openzim/warc2zim/issues/525.
 
 Only warc2zim can fill those in: it holds the complete path list at creation
 time, so it can tell a form the site would have served from one it would
@@ -48,20 +49,34 @@ def parse_forms(value: str) -> list[str]:
     return forms
 
 
-def get_directory_of(path: str, forms: list[str]) -> str | None:
+def get_directory_of(
+    path: str, forms: list[str], *, is_html: bool = False
+) -> str | None:
     """The directory a ZIM path is a member of, or None when it is not one.
 
-    Only a directory-shaped path identifies a directory: the trailing-slash
-    form, or one of the named default documents. The bare form is a member of a
-    directory's group too, but it never establishes one on its own evidence —
-    otherwise every entry in the ZIM would be taken for a directory and
-    `style.css` would get a `style.css/` twin.
+    Which form a crawl captured is accidental: it requested the URLs the website
+    linked to, and a website linking to its directories without a trailing slash
+    yields a ZIM holding only bare paths, with the redirects the server would
+    have answered for the other forms nowhere in the capture. So every form has
+    to be able to establish a directory, including the bare one.
+
+    The bare form is the one which needs evidence, since on its own it is
+    indistinguishable from a file: `style.css` must not get a `style.css/` twin,
+    and neither must `about.html`. Two facts from the capture stand in for the
+    missing trailing slash: the resource is served as HTML, so it is a document
+    rather than an asset, and its last segment carries no extension, so it is
+    not a document the website named itself. A URL with a query string is never
+    a directory.
     """
+    if "?" in path:
+        return None
     if path.endswith(SLASH_FORM):
         return path[: -len(SLASH_FORM)]
     for form in forms:
         if form != SLASH_FORM and path.endswith(f"/{form}"):
             return path[: -len(form) - 1]
+    if is_html and "." not in path.rsplit("/", 1)[-1]:
+        return path
     return None
 
 
@@ -86,6 +101,7 @@ def get_members_of(directory: str, forms: list[str]) -> list[str]:
 def synthesise_redirects(
     *,
     content_paths: set[ZimPath],
+    html_paths: set[ZimPath],
     occupied_paths: set[ZimPath],
     forms: list[str],
 ) -> dict[ZimPath, ZimPath]:
@@ -102,6 +118,8 @@ def synthesise_redirects(
         targets, so that a synthesised redirect never points at another
         redirect, and so that it can never be its own target — a source is by
         definition a path that does not exist.
+      html_paths: of those, the ones served as HTML, which is what lets a bare
+        path be recognised as a directory (see `get_directory_of()`).
       occupied_paths: every path the ZIM already resolves, items and redirects
         alike. Never a source.
       forms: the ordered forms, from `parse_forms()`.
@@ -110,11 +128,14 @@ def synthesise_redirects(
         return {}
 
     content = {path.value for path in content_paths}
+    html = {path.value for path in html_paths}
     occupied = {path.value for path in occupied_paths}
 
     directories = {
         directory
-        for directory in (get_directory_of(path, forms) for path in content)
+        for directory in (
+            get_directory_of(path, forms, is_html=path in html) for path in content
+        )
         if directory is not None
     }
 

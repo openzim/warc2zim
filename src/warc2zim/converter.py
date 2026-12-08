@@ -272,6 +272,9 @@ class Converter:
         # number of out-of-order revisits, not by the number of responses.
         self.deferred_revisits: list[tuple[ZimPath, ZimPath]] = []
         self.expected_zim_items: set[ZimPath] = set()
+        # of those, the ones served as HTML, which is the evidence that lets a
+        # slash-less path be recognised as a directory (see directory_forms)
+        self.html_zim_items: set[ZimPath] = set()
         self.redirections: dict[ZimPath, ZimPath] = {}
         self.directory_redirect_forms: list[str] = args.directory_redirect_forms
         self.missing_zim_paths: set[ZimPath] | None = set() if args.verbose else None
@@ -627,6 +630,8 @@ class Converter:
                         )
             else:
                 self.expected_zim_items.add(zim_path)
+                if warc2zim_utils.get_record_mime_type(record) in HTML_TYPES:
+                    self.html_zim_items.add(zim_path)
 
             if (
                 hasattr(self, "favicon_paths")
@@ -815,6 +820,7 @@ class Converter:
             # subtracting them leaves the paths held as items, the only ones a
             # synthesised redirection may point at
             content_paths=self.expected_zim_items - set(self.redirections.keys()),
+            html_paths=self.html_zim_items,
             occupied_paths=self.expected_zim_items,
             forms=self.directory_redirect_forms,
         )

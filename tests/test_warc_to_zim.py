@@ -101,7 +101,16 @@ def fuzzycheck(request):
 DIRECTORY_PAGES = [
     ("https://example.com/", "<html><body>home</body></html>"),
     ("https://example.com/2025/cs/", "<html><body>czech</body></html>"),
-    ("https://example.com/2025/style.css", "<html><body>not a directory</body></html>"),
+    ("https://example.com/2025/style.css", "body { color: red }", "text/css"),
+]
+
+# the same website, linking to its directories without a trailing slash, so the
+# crawler never requested another form of them
+SLASH_LESS_PAGES = [
+    ("https://example.com/", "<html><body>home</body></html>"),
+    ("https://example.com/2025/cs", "<html><body>czech</body></html>"),
+    ("https://example.com/about.html", "<html><body>about</body></html>"),
+    ("https://example.com/api/data", '{"a": 1}', "application/json"),
 ]
 
 
@@ -2019,11 +2028,12 @@ class TestWarc2Zim:
         assert b"wombat" in regular_js_content.lower()
 
     def write_pages_warc(self, warc_path, pages):
-        """A WARC of HTML responses, one per (url, body) pair"""
+        """A WARC of responses, one per (url, body[, content_type]) entry"""
         with open(warc_path, "wb") as output:
             writer = WARCWriter(output, gzip=True)
-            for url, body in pages:
+            for url, body, *rest in pages:
                 payload = body.encode()
+                content_type = rest[0] if rest else "text/html"
                 writer.write_record(
                     writer.create_warc_record(
                         url,
@@ -2031,7 +2041,7 @@ class TestWarc2Zim:
                         http_headers=StatusAndHeaders(
                             "HTTP/1.1 200 OK",
                             [
-                                ("Content-Type", "text/html; charset=utf-8"),
+                                ("Content-Type", f"{content_type}; charset=utf-8"),
                                 ("Content-Length", str(len(payload))),
                             ],
                         ),
@@ -2118,6 +2128,40 @@ class TestWarc2Zim:
                 entry.get_redirect_entry().path
                 == REPLAY_MARKER + "example.com/a/index.html"
             )
+
+    def test_directory_redirect_forms_when_the_crawl_fetched_slash_less_urls(
+        self, tmp_path
+    ):
+        """Which form a crawl captured is accidental to the website: one linking
+        to its directories without a trailing slash yields a ZIM holding only
+        bare paths, and the redirects the server would have answered for the
+        other forms are nowhere in the capture either."""
+        zim = self.convert_pages(
+            tmp_path,
+            "directory-forms-slash-less",
+            SLASH_LESS_PAGES,
+            ["--directory-redirect-forms", "/,index.html"],
+        )
+
+        for source in (
+            REPLAY_MARKER + "example.com/2025/cs/",
+            REPLAY_MARKER + "example.com/2025/cs/index.html",
+        ):
+            entry = zim.get_entry_by_path(source)
+            assert entry.is_redirect, f"{source} should be a redirect"
+            assert (
+                entry.get_redirect_entry().path == REPLAY_MARKER + "example.com/2025/cs"
+            )
+
+        # a document the website named itself is a file, and so is anything not
+        # served as HTML, however extension-less
+        for path in (
+            REPLAY_MARKER + "example.com/about.html/",
+            REPLAY_MARKER + "example.com/about.html/index.html",
+            REPLAY_MARKER + "example.com/api/data/",
+            REPLAY_MARKER + "example.com/api/data/index.html",
+        ):
+            assert not zim.has_entry_by_path(path)
 
     def test_directory_redirect_forms_is_disabled_by_default(self, tmp_path):
         zim = self.convert_pages(tmp_path, "directory-forms-off", DIRECTORY_PAGES)
