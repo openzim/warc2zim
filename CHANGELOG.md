@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `--directory-redirect-forms`, an ordered list of the forms a directory URL may take on the website (e.g. `/,index.html`), so that every form missing from the ZIM gets a redirect to the first one which is present ; a ZIM holds a directory URL exactly as the crawler requested it, so a reference to the slash-less path or to the directory's default document used to 404 although the live website answered it — which is what makes the language chooser unusable in every mkdocs-material ZIM, its fallback navigating to the slash-less form built at runtime. Nothing is synthesised for a form the ZIM already holds, so a website genuinely serving different content at `/a/b` and `/a/b/` is unaffected, and the option is disabled by default since the need is not visible in the capture (#525)
+- `--directory-redirect-forms` to redirect the forms of a directory URL the crawler did not request (the slash-less path, `index.html`, ...) to the one it did, instead of them 404'ing although the website answered them (#525)
 
 ### Changed
 

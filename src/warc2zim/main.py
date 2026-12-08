@@ -184,18 +184,9 @@ def _create_arguments_parser() -> ArgumentParser:
 
     parser.add_argument(
         "--directory-redirect-forms",
-        help="Ordered list of the forms a directory URL may take on the website, so"
-        " that every form missing from the ZIM gets a redirect to the first one which"
-        " is present. A form is either `/`, for the trailing-slash form, or the name of"
-        " the directory's default document ; the bare, slash-less form is always"
-        " implicitly part of the list, last. This parameter is a single string,"
-        " multiple values are separated by a comma, like in `/,index.html`. The order"
-        " states"
-        " which form is canonical for this website. Nothing is synthesised for a form"
-        " the ZIM already holds, so a website genuinely serving different content at"
-        " `/a/b` and `/a/b/` is unaffected. Disabled by default, since the need is not"
-        " visible in the capture: such a URL is typically built at runtime by"
-        " Javascript.",
+        help="Forms a directory URL may take on the website, most canonical first,"
+        " e.g. `/,index.html`: every form missing from the ZIM gets a redirect to the"
+        " first one which is present. See README for details. Disabled by default.",
         type=_parse_directory_redirect_forms,
         default=[],
     )
