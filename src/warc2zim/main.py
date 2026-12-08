@@ -57,6 +57,21 @@ def _create_arguments_parser() -> ArgumentParser:
         "and injected on every HTML page",
     )
 
+    parser.add_argument(
+        "--optimize-images",
+        help="Convert JPEG, PNG and BMP pictures to WebP, keeping the conversion "
+        "only when it is smaller than the original picture",
+        action="store_true",
+        default=False,
+    )
+
+    parser.add_argument(
+        "--image-quality",
+        help="WebP quality used by --optimize-images, from 0 to 100. Default: 60",
+        type=int,
+        default=60,
+    )
+
     # output
     parser.add_argument("--name", help="ZIM Name metadata", default="", required=True)
     parser.add_argument("--output", help="Output directory", default="/output")

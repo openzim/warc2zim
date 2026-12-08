@@ -154,6 +154,8 @@ class Converter:
             if tag  # ignore empty tag
         }
         self.source: str | None = str(args.source) if args.source else main_url
+        self.optimize_images = args.optimize_images
+        self.image_quality = args.image_quality
         self.scraper = "warc2zim " + get_version()
         self.main_path = (
             ArticleUrlRewriter.normalize(HttpUrl(main_url)) if main_url else None
@@ -1231,6 +1233,9 @@ class Converter:
             ignore_content_header_charsets=self.ignore_content_header_charsets,
             ignore_http_header_charsets=self.ignore_http_header_charsets,
         )
+
+        if self.optimize_images:
+            payload_item.convert_to_webp(self.image_quality)
 
         download_path = self.get_download_zim_path(
             record, item_zim_path, payload_item.mimetype

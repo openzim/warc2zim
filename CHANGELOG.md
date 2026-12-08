@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Convert JPEG, PNG and BMP pictures to WebP with `--optimize-images`, and a configurable `--image-quality`, so that a ZIM of a picture-heavy site is significantly smaller. A picture is only replaced by its conversion when the result is smaller than what was crawled, and animated pictures are left untouched (#436)
+
 ### Changed
 
 - Stop ignoring `response` records with a `4xx`/`5xx` HTTP status when they carry real content ; browsers render such bodies exactly like a `200`, so there is no reason to drop them (#506)
