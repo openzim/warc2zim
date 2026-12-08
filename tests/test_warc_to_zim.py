@@ -96,6 +96,15 @@ def fuzzycheck(request):
     return request.param
 
 
+# pages of a website serving its directories with a trailing slash, plus one
+# plain file, for the --directory-redirect-forms tests
+DIRECTORY_PAGES = [
+    ("https://example.com/", "<html><body>home</body></html>"),
+    ("https://example.com/2025/cs/", "<html><body>czech</body></html>"),
+    ("https://example.com/2025/style.css", "<html><body>not a directory</body></html>"),
+]
+
+
 # ============================================================================
 class TestWarc2Zim:
     def list_articles(self, zimfile):
@@ -2008,3 +2017,131 @@ class TestWarc2Zim:
         assert b"function initLoader()" in regular_js_content
         assert b"loaderReady" in regular_js_content
         assert b"wombat" in regular_js_content.lower()
+
+    def write_pages_warc(self, warc_path, pages):
+        """A WARC of HTML responses, one per (url, body) pair"""
+        with open(warc_path, "wb") as output:
+            writer = WARCWriter(output, gzip=True)
+            for url, body in pages:
+                payload = body.encode()
+                writer.write_record(
+                    writer.create_warc_record(
+                        url,
+                        "response",
+                        http_headers=StatusAndHeaders(
+                            "HTTP/1.1 200 OK",
+                            [
+                                ("Content-Type", "text/html; charset=utf-8"),
+                                ("Content-Length", str(len(payload))),
+                            ],
+                        ),
+                        payload=io.BytesIO(payload),
+                    )
+                )
+
+    def convert_pages(self, tmp_path, name, pages, extra_args=None):
+        """Build a ZIM out of `pages` and return its Archive"""
+        warc_path = tmp_path / f"{name}.warc.gz"
+        self.write_pages_warc(warc_path, pages)
+
+        zim_file = f"{name}.zim"
+        # run() returns None on success, an error code otherwise
+        assert not main(
+            [
+                str(warc_path),
+                "--output",
+                str(tmp_path),
+                "--zim-file",
+                zim_file,
+                "--name",
+                name,
+                "--title",
+                name,
+                "--lang",
+                "eng",
+                *(extra_args or []),
+            ]
+        )
+        return Archive(tmp_path / zim_file)
+
+    def test_directory_redirect_forms_synthesises_the_missing_forms(self, tmp_path):
+        """Every form of a directory URL the WARC does not hold gets a redirect
+        to the first form which is present, in the order given (#525)."""
+        zim = self.convert_pages(
+            tmp_path,
+            "directory-forms",
+            DIRECTORY_PAGES,
+            ["--directory-redirect-forms", "/,index.html"],
+        )
+
+        for source, target in {
+            # the slash-less form, which the website answered with a 301
+            REPLAY_MARKER + "example.com/2025/cs": REPLAY_MARKER
+            + "example.com/2025/cs/",
+            # the default document, which the website answered with a 200
+            REPLAY_MARKER + "example.com/2025/cs/index.html": REPLAY_MARKER
+            + "example.com/2025/cs/",
+            # the host root is a directory too
+            REPLAY_MARKER + "example.com/index.html": REPLAY_MARKER + "example.com/",
+        }.items():
+            entry = zim.get_entry_by_path(source)
+            assert entry.is_redirect, f"{source} should be a redirect"
+            assert entry.get_redirect_entry().path == target
+
+        # a plain file is not a directory, and neither is the host alone
+        assert not zim.has_entry_by_path(REPLAY_MARKER + "example.com/2025/style.css/")
+        assert not zim.has_entry_by_path(
+            REPLAY_MARKER + "example.com/2025/style.css/index.html"
+        )
+        assert not zim.has_entry_by_path(REPLAY_MARKER + "example.com")
+
+    def test_directory_redirect_forms_order_states_which_form_is_canonical(
+        self, tmp_path
+    ):
+        zim = self.convert_pages(
+            tmp_path,
+            "directory-forms-document",
+            [
+                ("https://example.com/", "<html><body>home</body></html>"),
+                ("https://example.com/a/index.html", "<html><body>a</body></html>"),
+            ],
+            ["--directory-redirect-forms", "index.html,/"],
+        )
+
+        for source in (
+            REPLAY_MARKER + "example.com/a",
+            REPLAY_MARKER + "example.com/a/",
+        ):
+            entry = zim.get_entry_by_path(source)
+            assert entry.is_redirect
+            assert (
+                entry.get_redirect_entry().path
+                == REPLAY_MARKER + "example.com/a/index.html"
+            )
+
+    def test_directory_redirect_forms_is_disabled_by_default(self, tmp_path):
+        zim = self.convert_pages(tmp_path, "directory-forms-off", DIRECTORY_PAGES)
+
+        for path in (
+            REPLAY_MARKER + "example.com/2025/cs",
+            REPLAY_MARKER + "example.com/2025/cs/index.html",
+            REPLAY_MARKER + "example.com/index.html",
+        ):
+            assert not zim.has_entry_by_path(path)
+
+    def test_directory_redirect_forms_keeps_synthesised_redirects_out_of_articles(
+        self, tmp_path
+    ):
+        """Synthesised redirects must not show up in suggestions or random, cf #240"""
+        without = self.convert_pages(
+            tmp_path, "directory-forms-articles-off", DIRECTORY_PAGES
+        )
+        with_forms = self.convert_pages(
+            tmp_path,
+            "directory-forms-articles-on",
+            DIRECTORY_PAGES,
+            ["--directory-redirect-forms", "/,index.html"],
+        )
+
+        assert with_forms.entry_count > without.entry_count
+        assert with_forms.article_count == without.article_count

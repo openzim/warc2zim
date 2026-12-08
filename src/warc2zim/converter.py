@@ -55,6 +55,7 @@ from zimscraperlib.zim.creator import Creator
 import warc2zim.utils as warc2zim_utils
 from warc2zim.cdxj_indexer import buffering_record_iter, iter_file_or_dir
 from warc2zim.constants import HTML_TYPES, logger
+from warc2zim.directory_forms import synthesise_redirects
 from warc2zim.icon_finder import (
     Icon,
     favicon_from_pages_jsonl,
@@ -272,6 +273,7 @@ class Converter:
         self.deferred_revisits: list[tuple[ZimPath, ZimPath]] = []
         self.expected_zim_items: set[ZimPath] = set()
         self.redirections: dict[ZimPath, ZimPath] = {}
+        self.directory_redirect_forms: list[str] = args.directory_redirect_forms
         self.missing_zim_paths: set[ZimPath] | None = set() if args.verbose else None
         self.js_modules: set[ZimPath] = set()
         self.charsets_to_try: list[str] = [
@@ -791,9 +793,45 @@ class Converter:
         for redirect_source in redirections_to_ignore:
             self.redirections.pop(redirect_source)
 
+        self.synthesise_directory_redirections()
+
         logger.info(
             f"Expecting {len(self.expected_zim_items)} ZIM entries including redirects"
         )
+
+    def synthesise_directory_redirections(self):
+        """Add redirects for the forms of a directory URL the WARC(s) do not hold
+
+        Runs once the record loop is over and dangling/looping redirections have
+        been dropped, since the whole point is to decide with the complete list
+        of paths the ZIM will hold -- which is also what a reader, deciding per
+        request, could never do.
+        """
+        if not self.directory_redirect_forms:
+            return
+
+        synthesised = synthesise_redirects(
+            # a redirection source is in expected_zim_items too (see above), so
+            # subtracting them leaves the paths held as items, the only ones a
+            # synthesised redirection may point at
+            content_paths=self.expected_zim_items - set(self.redirections.keys()),
+            occupied_paths=self.expected_zim_items,
+            forms=self.directory_redirect_forms,
+        )
+
+        logger.info(
+            f"Synthesising {len(synthesised)} redirections for the "
+            f"{', '.join(self.directory_redirect_forms)} form(s) of a directory URL"
+        )
+        for redirect_source, redirect_target in synthesised.items():
+            logger.debug(
+                f"  - {redirect_source.value} redirects to {redirect_target.value}"
+            )
+
+        self.redirections.update(synthesised)
+        # just like a captured redirection, so that a URL pointing at a
+        # synthesised form is rewritten as present rather than missing
+        self.expected_zim_items.update(synthesised.keys())
 
     def find_icon_and_language(self, record, content):
         if len(self.favicon_urls) == 0:
