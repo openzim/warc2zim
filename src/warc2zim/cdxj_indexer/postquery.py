@@ -165,8 +165,9 @@ def json_parse(string):
         _parser(json.loads(string))
     except json.decoder.JSONDecodeError:
         if b"\n" in string:
-            for line in string.split(b"\n"):
-                _parser(json.loads(line))
+            for line in string.splitlines():
+                if line.strip():
+                    _parser(json.loads(line))
         else:
             raise
 
