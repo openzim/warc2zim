@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `--directory-redirect-forms` to redirect the forms of a directory URL the crawler did not request (the slash-less path, `index.html`, ...) to the one it did, instead of them 404'ing although the website answered them (#525)
+- Exclude ZIM entries whose path matches a configurable regex with `--zim-exclude-regex`; `challenges.cloudflare.com` interstitials are excluded by default and can be kept with `--ignore-default-zim-exclude-regex` (#513)
 
 ### Changed
 

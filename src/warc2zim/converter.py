@@ -54,7 +54,11 @@ from zimscraperlib.zim.creator import Creator
 
 import warc2zim.utils as warc2zim_utils
 from warc2zim.cdxj_indexer import buffering_record_iter, iter_file_or_dir
-from warc2zim.constants import HTML_TYPES, logger
+from warc2zim.constants import (
+    DEFAULT_ZIM_EXCLUDE_REGEXES,
+    HTML_TYPES,
+    logger,
+)
 from warc2zim.directory_forms import synthesise_redirects
 from warc2zim.icon_finder import (
     Icon,
@@ -253,6 +257,15 @@ class Converter:
         self.crawler_favicon_url: HttpUrl | None = None
 
         self.include_domains = args.include_domains
+        default_zim_exclude_regexes = (
+            []
+            if args.ignore_default_zim_exclude_regex
+            else [re.compile(regex) for regex in DEFAULT_ZIM_EXCLUDE_REGEXES]
+        )
+        self.zim_exclude_regexes: list[re.Pattern[str]] = [
+            *default_zim_exclude_regexes,
+            *(args.zim_exclude_regex or []),
+        ]
 
         self.custom_css = args.custom_css
 
@@ -336,6 +349,92 @@ class Converter:
             json.dump(
                 {"processed": self.processed_records, "total": self.total_records}, fh
             )
+
+    def is_zim_path_excluded(self, zim_path: ZimPath) -> bool:
+        """Whether this ZIM path matches one of the configured exclusion regexes.
+
+        The main page is always kept, so a broad custom regex cannot remove it.
+        """
+        if self.main_path is not None and zim_path == self.main_path:
+            return False
+        return any(regex.search(zim_path.value) for regex in self.zim_exclude_regexes)
+
+    def drop_excluded_zim_paths(self):
+        """Drop excluded payloads and redirect sources once main_path is final.
+
+        Runs after the record loop, so that a main page reached through a
+        redirect is known before its path can be matched.
+        """
+        self.expected_zim_items = {
+            path
+            for path in self.expected_zim_items
+            if not self.is_zim_path_excluded(path)
+        }
+        self.html_zim_items = {
+            path for path in self.html_zim_items if not self.is_zim_path_excluded(path)
+        }
+        self.redirections = {
+            source: target
+            for source, target in self.redirections.items()
+            if not self.is_zim_path_excluded(source)
+        }
+
+    def extract_main_page_information(self, record):
+        """Set title, language and favicons from the main page's record."""
+        mime = get_record_mime_type(record)
+        if mime not in HTML_TYPES:
+            logger.warning(
+                f"Main page is not an HTML Page, mime type is: {mime} "
+                "- Skipping Favicon and Language detection"
+            )
+            return
+        content = get_record_content(record)
+        if not self.title:
+            self.title = parse_title(content)
+        self.find_icon_and_language(record, content)
+        logger.debug(f"Title: {self.title}")
+        logger.debug(f"Language: {self.language}")
+        logger.debug(
+            f"Favicons to consider: "
+            f"{' or '.join(url.value for url in self.favicon_urls)}"
+        )
+
+    def find_main_page_record(self) -> AugmentedArcWarcRecord | None:
+        """Read the WARC(s) again to find the record of the main page.
+
+        The record loop can pass the main page before it is known, when the main
+        page is a redirect whose target record comes before the redirect itself.
+        All redirections are known by now, so the chain can be followed to its end.
+        """
+        main_path = self.main_path
+        seen: set[ZimPath] = set()
+        while main_path is not None and main_path in self.redirections:
+            if main_path in seen:
+                return None
+            seen.add(main_path)
+            main_path = self.redirections[main_path]
+        if main_path != self.main_path:
+            logger.warning(
+                f"HTTP redirect occurred on main page; replacing "
+                f"{self.main_path} with {main_path}"
+            )
+            self.main_path = main_path
+
+        for record in iter_warc_records(self.warc_files):
+            if record.rec_type != "response":
+                continue
+            url = get_record_url(record)
+            if not url or not (url.startswith("http://") or url.startswith("https://")):
+                continue
+            if ArticleUrlRewriter.normalize(HttpUrl(url)) != self.main_path:
+                continue
+            status_code = get_status_code(record)
+            if not can_process_status_code(
+                status_code
+            ) or status_code_is_processable_redirect(status_code):
+                continue
+            return record
+        return None
 
     def add_custom_css_item(self):
         if re.match(r"^https?\://", self.custom_css):
@@ -694,30 +793,20 @@ class Converter:
                     )
                     continue
 
-            # if main page is not html, still allow (eg. could be text, img),
-            # but print warning
-            if mime not in HTML_TYPES:
-                logger.warning(
-                    f"Main page is not an HTML Page, mime type is: {mime} "
-                    "- Skipping Favicon and Language detection"
-                )
-                main_page_found = True
-                continue
-
-            content = get_record_content(record)
-
-            if not self.title:
-                self.title = parse_title(content)
-
-            self.find_icon_and_language(record, content)
-
-            logger.debug(f"Title: {self.title}")
-            logger.debug(f"Language: {self.language}")
-            logger.debug(
-                f"Favicons to consider: "
-                f"{' or '.join(url.value for url in self.favicon_urls)}"
-            )
+            self.extract_main_page_information(record)
             main_page_found = True
+
+        if not main_page_found and self.main_path is not None:
+            main_page_record = self.find_main_page_record()
+            if main_page_record is not None:
+                logger.debug(
+                    f"Main page record for {self.main_path.value} was read before "
+                    "the redirect leading to it; using it now"
+                )
+                self.extract_main_page_information(main_page_record)
+                main_page_found = True
+
+        self.drop_excluded_zim_paths()
 
         if len(self.expected_zim_items) == 0:
             raise UnprocessableWarcError(
@@ -824,6 +913,11 @@ class Converter:
             occupied_paths=self.expected_zim_items,
             forms=self.directory_redirect_forms,
         )
+        synthesised = {
+            source: target
+            for source, target in synthesised.items()
+            if not self.is_zim_path_excluded(source)
+        }
 
         logger.info(
             f"Synthesising {len(synthesised)} redirections for the "
@@ -1147,9 +1241,20 @@ class Converter:
             self.add_payload_item(item_zim_path, record, url)
             return
 
-        # revisit: resolve its actual payload and process it like a normal
-        # response, at its own path (neither the two URLs' content nor their
-        # relative-link depth are guaranteed to be interchangeable)
+        # a response above has recorded its location already, so a revisit of an
+        # excluded response still resolves; an excluded revisit stops in the helper
+        self.add_revisit_item(item_zim_path, record)
+
+    def add_revisit_item(self, item_zim_path: ZimPath, record: ArcWarcRecord):
+        """Resolve a revisit's actual payload and add it at the revisit's own path.
+
+        Neither the two URLs' content nor their relative-link depth are
+        guaranteed to be interchangeable.
+        """
+        if self.is_zim_path_excluded(item_zim_path):
+            logger.debug(f"Skipping excluded ZIM path {item_zim_path.value}")
+            return
+
         refers_to_uri = record.rec_headers["WARC-Refers-To-Target-URI"]
         if not refers_to_uri:
             return
@@ -1239,6 +1344,10 @@ class Converter:
         Used both for a genuine `response` record and for a `revisit` record whose
         actual payload has been resolved from elsewhere in the WARC(s).
         """
+        if self.is_zim_path_excluded(item_zim_path):
+            logger.debug(f"Skipping excluded ZIM path {item_zim_path.value}")
+            return
+
         status_code = get_status_code(record)
         if not isinstance(status_code, HTTPStatus):
             logger.warning(
@@ -1279,6 +1388,9 @@ class Converter:
         download_path = self.get_download_zim_path(
             record, item_zim_path, payload_item.mimetype
         )
+        if download_path and self.is_zim_path_excluded(download_path):
+            logger.debug(f"Skipping excluded download path {download_path.value}")
+            download_path = None
         if download_path:
             payload_item.path = download_path.value
 
