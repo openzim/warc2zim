@@ -3,6 +3,7 @@
 
 import io
 import json
+import logging
 import pathlib
 import re
 import shutil
@@ -405,6 +406,284 @@ class TestWarc2Zim:
             # ignore the replay files, which have only one path segment
             if not url.startswith("_zim_static/"):
                 assert url.startswith(REPLAY_MARKER + "example.com/")
+
+    def _write_exclusion_warc(self, tmp_path, *, include_excluded_revisit=False):
+        warc_path = tmp_path / "exclusion.warc.gz"
+        records = [
+            (
+                "https://example.com/",
+                "text/html",
+                b"<html><body>main</body></html>",
+                [],
+            ),
+            (
+                "https://example.com/other",
+                "text/html",
+                b"<html><body>other</body></html>",
+                [],
+            ),
+            (
+                "https://challenges.cloudflare.com/cdn-cgi/challenge-platform",
+                "text/html",
+                b"<html><body>cloudflare</body></html>",
+                [],
+            ),
+            (
+                "https://example.com/download",
+                "application/octet-stream",
+                b"downloadable content",
+                [("Content-Disposition", 'attachment; filename="secret.pdf"')],
+            ),
+        ]
+        with open(warc_path, "wb") as output:
+            writer = WARCWriter(output, gzip=True)
+            for url, content_type, payload, extra_headers in records:
+                writer.write_record(
+                    writer.create_warc_record(
+                        url,
+                        "response",
+                        http_headers=StatusAndHeaders(
+                            "HTTP/1.1 200 OK",
+                            [
+                                ("Content-Type", content_type),
+                                ("Content-Length", str(len(payload))),
+                                *extra_headers,
+                            ],
+                        ),
+                        payload=io.BytesIO(payload),
+                    )
+                )
+            if include_excluded_revisit:
+                writer.write_record(
+                    writer.create_revisit_record(
+                        "https://challenges.cloudflare.com/cdn-cgi/challenge-revisit",
+                        "sha1:3I42H3S6NNFQ2MSVX7XZKYAYSCX5QBYJ",
+                        "https://example.com/other",
+                        "2026-01-01T00:00:00Z",
+                        http_headers=StatusAndHeaders(
+                            "HTTP/1.1 200 OK",
+                            [("Content-Type", "text/html; charset=utf-8")],
+                        ),
+                    )
+                )
+        return warc_path
+
+    def _convert_exclusion_warc(self, tmp_path, warc_path, *extra_args):
+        zim_file = "exclusion.zim"
+        main(
+            [
+                str(warc_path),
+                "--name",
+                "exclusion",
+                "--title",
+                "Exclusion",
+                "--lang",
+                "eng",
+                "--url",
+                "https://example.com/",
+                "--output",
+                str(tmp_path),
+                "--zim-file",
+                zim_file,
+                *extra_args,
+            ]
+        )
+        return tmp_path / zim_file
+
+    def test_exclude_default_zim_paths(self, tmp_path):
+        warc_path = self._write_exclusion_warc(tmp_path)
+        zim_output = self._convert_exclusion_warc(tmp_path, warc_path)
+
+        assert b"main" in self.get_article(zim_output, REPLAY_MARKER + "example.com/")
+        assert b"other" in self.get_article(
+            zim_output, REPLAY_MARKER + "example.com/other"
+        )
+        self.assert_item_does_not_exist(
+            zim_output,
+            REPLAY_MARKER + "challenges.cloudflare.com/cdn-cgi/challenge-platform",
+        )
+        for article in self.list_articles(zim_output):
+            assert not article.path.startswith(
+                REPLAY_MARKER + "challenges.cloudflare.com/"
+            )
+
+    def test_exclude_revisit_zim_path(self, tmp_path):
+        warc_path = self._write_exclusion_warc(tmp_path, include_excluded_revisit=True)
+        zim_output = self._convert_exclusion_warc(tmp_path, warc_path)
+
+        self.assert_item_does_not_exist(
+            zim_output,
+            REPLAY_MARKER + "challenges.cloudflare.com/cdn-cgi/challenge-revisit",
+        )
+        assert b"other" in self.get_article(
+            zim_output, REPLAY_MARKER + "example.com/other"
+        )
+
+    def test_keep_default_excluded_zim_paths(self, tmp_path):
+        warc_path = self._write_exclusion_warc(tmp_path)
+        zim_output = self._convert_exclusion_warc(
+            tmp_path, warc_path, "--ignore-default-zim-exclude-regex"
+        )
+
+        assert b"cloudflare" in self.get_article(
+            zim_output,
+            REPLAY_MARKER + "challenges.cloudflare.com/cdn-cgi/challenge-platform",
+        )
+
+    def test_exclude_custom_zim_paths(self, tmp_path):
+        warc_path = self._write_exclusion_warc(tmp_path)
+        zim_output = self._convert_exclusion_warc(
+            tmp_path,
+            warc_path,
+            "--zim-exclude-regex",
+            r"^-/example\.com/other$",
+        )
+
+        self.assert_item_does_not_exist(zim_output, REPLAY_MARKER + "example.com/other")
+        self.assert_item_does_not_exist(
+            zim_output,
+            REPLAY_MARKER + "challenges.cloudflare.com/cdn-cgi/challenge-platform",
+        )
+        assert b"main" in self.get_article(zim_output, REPLAY_MARKER + "example.com/")
+
+    def test_main_page_is_kept_when_excluded_by_regex(self, tmp_path):
+        warc_path = self._write_exclusion_warc(tmp_path)
+        zim_output = self._convert_exclusion_warc(
+            tmp_path,
+            warc_path,
+            "--zim-exclude-regex",
+            r"^-/example\.com/",
+        )
+
+        assert b"main" in self.get_article(zim_output, REPLAY_MARKER + "example.com/")
+        self.assert_item_does_not_exist(zim_output, REPLAY_MARKER + "example.com/other")
+
+    def test_exclude_derived_download_path(self, tmp_path):
+        warc_path = self._write_exclusion_warc(tmp_path)
+        zim_output = self._convert_exclusion_warc(
+            tmp_path,
+            warc_path,
+            "--zim-exclude-regex",
+            r"/secret\.pdf$",
+        )
+
+        assert b"downloadable content" in self.get_article(
+            zim_output, REPLAY_MARKER + "example.com/download"
+        )
+        self.assert_item_does_not_exist(
+            zim_output, REPLAY_MARKER + "example.com/download/secret.pdf"
+        )
+
+    def test_main_page_reached_through_a_redirect_is_kept_when_excluded(self, tmp_path):
+        """The main page is not excluded even when its redirect target record
+        comes before the redirect in the WARC, so main_path is only final after
+        the target has been read."""
+        warc_path = tmp_path / "main-redirect.warc.gz"
+        with open(warc_path, "wb") as output:
+            writer = WARCWriter(output, gzip=True)
+            writer.write_record(
+                writer.create_warc_record(
+                    "https://example.com/home",
+                    "response",
+                    http_headers=StatusAndHeaders(
+                        "HTTP/1.1 200 OK",
+                        [
+                            ("Content-Type", "text/html"),
+                            ("Content-Length", "35"),
+                        ],
+                    ),
+                    payload=io.BytesIO(b"<html><body>home page</body></html>"),
+                )
+            )
+            writer.write_record(
+                writer.create_warc_record(
+                    "https://example.com/",
+                    "response",
+                    http_headers=StatusAndHeaders(
+                        "HTTP/1.1 301 Moved Permanently",
+                        [
+                            ("Location", "https://example.com/home"),
+                            ("Content-Length", "0"),
+                        ],
+                    ),
+                    payload=io.BytesIO(b""),
+                )
+            )
+
+        zim_file = "main-redirect.zim"
+        assert not main(
+            [
+                str(warc_path),
+                "--name",
+                "main-redirect",
+                "--lang",
+                "eng",
+                "--url",
+                "https://example.com/",
+                "--zim-exclude-regex",
+                r"^-/example\.com/home",
+                "--output",
+                str(tmp_path),
+                "--zim-file",
+                zim_file,
+            ]
+        )
+        assert b"home page" in self.get_article(
+            tmp_path / zim_file, REPLAY_MARKER + "example.com/home"
+        )
+
+    def test_excluded_revisit_with_missing_target_does_not_warn(self, tmp_path, caplog):
+        """An excluded revisit is dropped before its payload is resolved, so a
+        target it cannot reach produces no warning about a missing payload."""
+        warc_path = tmp_path / "excluded-revisit.warc.gz"
+        with open(warc_path, "wb") as output:
+            writer = WARCWriter(output, gzip=True)
+            writer.write_record(
+                writer.create_warc_record(
+                    "https://example.com/",
+                    "response",
+                    http_headers=StatusAndHeaders(
+                        "HTTP/1.1 200 OK",
+                        [("Content-Type", "text/html")],
+                    ),
+                    payload=io.BytesIO(b"<html><body>main</body></html>"),
+                )
+            )
+            writer.write_record(
+                writer.create_revisit_record(
+                    "https://challenges.cloudflare.com/cdn-cgi/challenge-revisit",
+                    "sha1:3I42H3S6NNFQ2MSVX7XZKYAYSCX5QBYJ",
+                    "https://example.com/missing",
+                    "2026-01-01T00:00:00Z",
+                    http_headers=StatusAndHeaders(
+                        "HTTP/1.1 200 OK",
+                        [("Content-Type", "text/html; charset=utf-8")],
+                    ),
+                )
+            )
+
+        zim_file = "excluded-revisit.zim"
+        with caplog.at_level(logging.WARNING, logger="warc2zim"):
+            assert not main(
+                [
+                    str(warc_path),
+                    "--name",
+                    "excluded-revisit",
+                    "--lang",
+                    "eng",
+                    "--url",
+                    "https://example.com/",
+                    "--output",
+                    str(tmp_path),
+                    "--zim-file",
+                    zim_file,
+                ]
+            )
+        assert "Unable to resolve payload for revisit" not in caplog.text
+        self.assert_item_does_not_exist(
+            tmp_path / zim_file,
+            REPLAY_MARKER + "challenges.cloudflare.com/cdn-cgi/challenge-revisit",
+        )
 
     def test_revisit_with_unresolvable_target_is_skipped(self, tmp_path):
         """A revisit whose referenced response cannot be found anywhere in the
@@ -2172,6 +2451,26 @@ class TestWarc2Zim:
             REPLAY_MARKER + "example.com/index.html",
         ):
             assert not zim.has_entry_by_path(path)
+
+    def test_directory_redirect_forms_do_not_recreate_excluded_paths(self, tmp_path):
+        zim = self.convert_pages(
+            tmp_path,
+            "directory-forms-excluded",
+            DIRECTORY_PAGES,
+            [
+                "--directory-redirect-forms",
+                "/,index.html",
+                "--zim-exclude-regex",
+                r"^-/example\.com/2025/cs/index\.html$",
+            ],
+        )
+
+        assert not zim.has_entry_by_path(
+            REPLAY_MARKER + "example.com/2025/cs/index.html"
+        )
+        entry = zim.get_entry_by_path(REPLAY_MARKER + "example.com/2025/cs")
+        assert entry.is_redirect
+        assert entry.get_redirect_entry().path == REPLAY_MARKER + "example.com/2025/cs/"
 
     def test_directory_redirect_forms_keeps_synthesised_redirects_out_of_articles(
         self, tmp_path
