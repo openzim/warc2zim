@@ -81,6 +81,17 @@ class TestPostQueryExtract:
             == "http://example.com/?__wb_method=POST&a=b&a.2_=2&d=e"
         )
 
+    def test_post_extract_json_lines_trailing_newline(self):
+        post_data = b'{"a": "b"}\r\n\n{"c": {"a": 2}, "d": "e"}\n'
+        mq = MethodQueryCanonicalizer(
+            "POST", "application/json", len(post_data), BytesIO(post_data)
+        )
+
+        assert (
+            mq.append_query("http://example.com/")
+            == "http://example.com/?__wb_method=POST&a=b&a.2_=2&d=e"
+        )
+
     def test_put_extract_method(self):
         mq = MethodQueryCanonicalizer(
             "PUT",
