@@ -2577,3 +2577,190 @@ class TestWarc2Zim:
 
         assert with_forms.entry_count > without.entry_count
         assert with_forms.article_count == without.article_count
+
+    def test_inline_data_and_oversized_urls_are_skipped(self, tmp_path):
+        """WARC records whose URL is inline base64 data or exceeds libzim's
+        path length limit must be skipped without crashing ZIM creation."""
+        warc_path = tmp_path / "inline-data-and-long.warc.gz"
+        b64_payload_1 = "/9j/4AAQ" + "A" * 70_000
+        b64_payload_2 = "/9j/4AAQ" + "B" * 70_000
+        inline_url_1 = f"https://example.com/node/image/jpeg;base64,{b64_payload_1}"
+        inline_url_2 = f"https://example.com/node/image/jpeg;base64,{b64_payload_2}"
+        oversized_url = "https://example.com/" + "x" * 70_000
+        near_limit_url = "https://example.com/" + "y" * 65_480
+        near_limit_title = "Short enough for Xapian, too long with path " * 3
+        revisit_near_limit_url = "https://example.com/" + "z" * 65_480
+        near_limit_download_url = "https://example.com/" + "d" * 65_500
+
+        with open(warc_path, "wb") as output:
+            writer = WARCWriter(output, gzip=True)
+
+            main_html = (
+                b'<html><head><link rel="icon" href="image/png;base64,iVBORw0KGgo=">'
+                b"<title>Main</title></head><body>ok</body></html>"
+            )
+            writer.write_record(
+                writer.create_warc_record(
+                    "https://example.com/node/1",
+                    "response",
+                    http_headers=StatusAndHeaders(
+                        "HTTP/1.1 200 OK",
+                        [
+                            ("Content-Type", "text/html; charset=utf-8"),
+                            ("Content-Length", str(len(main_html))),
+                        ],
+                    ),
+                    payload=io.BytesIO(main_html),
+                )
+            )
+
+            soft404 = b"<html><body>Not found</body></html>"
+            writer.write_record(
+                writer.create_warc_record(
+                    inline_url_1,
+                    "response",
+                    http_headers=StatusAndHeaders(
+                        "HTTP/1.1 200 OK",
+                        [
+                            ("Content-Type", "text/html; charset=utf-8"),
+                            ("Content-Length", str(len(soft404))),
+                        ],
+                    ),
+                    payload=io.BytesIO(soft404),
+                )
+            )
+            writer.write_record(
+                writer.create_revisit_record(
+                    inline_url_2,
+                    "sha1:3I42H3S6NNFQ2MSVX7XZKYAYSCX5QBYJ",
+                    inline_url_1,
+                    "2026-01-01T00:00:00Z",
+                    http_headers=StatusAndHeaders(
+                        "HTTP/1.1 200 OK",
+                        [("Content-Type", "text/html; charset=utf-8")],
+                    ),
+                )
+            )
+            writer.write_record(
+                writer.create_revisit_record(
+                    "https://example.com/revisit-to-inline",
+                    "sha1:3I42H3S6NNFQ2MSVX7XZKYAYSCX5QBYJ",
+                    inline_url_1,
+                    "2026-01-01T00:00:00Z",
+                    http_headers=StatusAndHeaders(
+                        "HTTP/1.1 200 OK",
+                        [("Content-Type", "text/html; charset=utf-8")],
+                    ),
+                )
+            )
+
+            writer.write_record(
+                writer.create_warc_record(
+                    "https://example.com/old-icon",
+                    "response",
+                    http_headers=StatusAndHeaders(
+                        "HTTP/1.1 301 Moved Permanently",
+                        [("Location", inline_url_1)],
+                    ),
+                    payload=io.BytesIO(b""),
+                )
+            )
+
+            long_body = b"<html><body>long url</body></html>"
+            writer.write_record(
+                writer.create_warc_record(
+                    oversized_url,
+                    "response",
+                    http_headers=StatusAndHeaders(
+                        "HTTP/1.1 200 OK",
+                        [
+                            ("Content-Type", "text/html; charset=utf-8"),
+                            ("Content-Length", str(len(long_body))),
+                        ],
+                    ),
+                    payload=io.BytesIO(long_body),
+                )
+            )
+
+            long_title_html = (
+                f"<html><head><title>{near_limit_title}</title></head>"
+                "<body>ok</body></html>"
+            ).encode()
+            writer.write_record(
+                writer.create_warc_record(
+                    near_limit_url,
+                    "response",
+                    http_headers=StatusAndHeaders(
+                        "HTTP/1.1 200 OK",
+                        [
+                            ("Content-Type", "text/html; charset=utf-8"),
+                            ("Content-Length", str(len(long_title_html))),
+                        ],
+                    ),
+                    payload=io.BytesIO(long_title_html),
+                )
+            )
+            writer.write_record(
+                writer.create_revisit_record(
+                    revisit_near_limit_url,
+                    "sha1:3I42H3S6NNFQ2MSVX7XZKYAYSCX5QBYJ",
+                    near_limit_url,
+                    "2026-01-01T00:00:00Z",
+                    http_headers=StatusAndHeaders(
+                        "HTTP/1.1 200 OK",
+                        [("Content-Type", "text/html; charset=utf-8")],
+                    ),
+                )
+            )
+
+            pdf_payload = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF"
+            writer.write_record(
+                writer.create_warc_record(
+                    near_limit_download_url,
+                    "response",
+                    http_headers=StatusAndHeaders(
+                        "HTTP/1.1 200 OK",
+                        [
+                            ("Content-Type", "application/pdf"),
+                            ("Content-Length", str(len(pdf_payload))),
+                            (
+                                "Content-Disposition",
+                                f'attachment; filename="{"b" * 60}.pdf"',
+                            ),
+                        ],
+                    ),
+                    payload=io.BytesIO(pdf_payload),
+                )
+            )
+
+        zim_file = "inline-data-and-long.zim"
+        main(
+            [
+                str(warc_path),
+                "--output",
+                str(tmp_path),
+                "--zim-file",
+                zim_file,
+                "--name",
+                "inline-data-test",
+                "--title",
+                "Inline Data Test",
+                "--lang",
+                "eng",
+                "--url",
+                "https://example.com/node/1",
+                "--directory-redirect-forms",
+                "/,index.html",
+            ]
+        )
+
+        archive = Archive(tmp_path / zim_file)
+        paths = {archive.get_entry_by_id(i).path for i in range(archive.entry_count)}
+        assert any(p.endswith("example.com/node/1") for p in paths)
+        assert any(p.endswith("example.com/" + "y" * 65_480) for p in paths)
+        assert any(p.endswith("example.com/" + "z" * 65_480) for p in paths)
+        assert any(p.endswith("example.com/" + "d" * 65_500) for p in paths)
+        assert not any(p.endswith("example.com/old-icon") for p in paths)
+        assert not any(p.endswith("example.com/revisit-to-inline") for p in paths)
+        assert not any("base64" in p for p in paths)
+        assert not any(len(p) > 65_533 for p in paths)

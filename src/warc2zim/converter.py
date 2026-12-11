@@ -69,6 +69,7 @@ from warc2zim.icon_finder import (
 from warc2zim.items import StaticArticle, StaticFile, WARCPayloadItem
 from warc2zim.language import parse_language
 from warc2zim.utils import (
+    MAX_ZIM_PATH_BYTES,
     UNKNOWN_ENCODINGS,
     can_process_status_code,
     get_record_content,
@@ -77,10 +78,14 @@ from warc2zim.utils import (
     get_record_url,
     get_status_code,
     get_version,
+    is_inline_data_url,
+    is_zim_path_too_long,
     parse_title,
     parse_warc_date,
     set_encoding_aliases,
     status_code_is_processable_redirect,
+    truncate_dirent_title,
+    truncate_url_for_log,
 )
 
 # head insert template
@@ -655,6 +660,34 @@ class Converter:
             self.warc_software = str(value).strip()
             return
 
+    @staticmethod
+    def _normalize_supported_url(
+        url: str, *, log_warnings: bool = True
+    ) -> ZimPath | None:
+        """Normalize an HTTP(S) URL to a ZimPath, skipping inline data and
+        paths that exceed libzim's TinyString length limit.
+        """
+        log_fn = logger.warning if log_warnings else logger.debug
+
+        if not (url.startswith("http://") or url.startswith("https://")):
+            logger.debug(f"Skipping non HTTP(S) URL: {truncate_url_for_log(url)}")
+            return None
+
+        if is_inline_data_url(url):
+            log_fn(f"Skipping URL formed of inline data: {truncate_url_for_log(url)}")
+            return None
+
+        zim_path = ArticleUrlRewriter.normalize(HttpUrl(url))
+        if is_zim_path_too_long(zim_path):
+            log_fn(
+                "Skipping URL whose ZIM path exceeds "
+                f"{MAX_ZIM_PATH_BYTES} bytes: "
+                f"{truncate_url_for_log(zim_path.value)}"
+            )
+            return None
+
+        return zim_path
+
     def gather_information_from_warc(self):
         main_page_found = False
         for record in iter_warc_records(self.warc_files):
@@ -677,19 +710,18 @@ class Converter:
 
             url = get_record_url(record)
 
-            # ignore non HTTP(S) URLs (intent:// for instance, see #332)
-            if not (url.startswith("http://") or url.startswith("https://")):
+            zim_path = self._normalize_supported_url(url, log_warnings=True)
+            if zim_path is None:
                 continue
-
-            zim_path = ArticleUrlRewriter.normalize(HttpUrl(url))
 
             if record.rec_type == "revisit":
                 refers_to_uri = record.rec_headers["WARC-Refers-To-Target-URI"]
                 if refers_to_uri and refers_to_uri != url:
-                    self.revisit_target_paths.add(
-                        ArticleUrlRewriter.normalize(HttpUrl(refers_to_uri))
+                    target_zim_path = self._normalize_supported_url(
+                        str(refers_to_uri), log_warnings=True
                     )
-
+                    if target_zim_path is not None:
+                        self.revisit_target_paths.add(target_zim_path)
             status_code = get_status_code(record)
             if not can_process_status_code(status_code):
                 if (
@@ -707,12 +739,15 @@ class Converter:
                 if zim_path not in self.redirections:
                     if redirect_location := record.http_headers.get("Location"):
                         try:
-                            redirection_zim_path = ArticleUrlRewriter.normalize(
-                                HttpUrl(urljoin(url, redirect_location))
+                            redirection_zim_path = self._normalize_supported_url(
+                                urljoin(url, redirect_location), log_warnings=True
                             )
                             # Redirection to same ZIM path have to be ignored (occurs
                             # for instance when redirecting from http to https)
-                            if zim_path != redirection_zim_path:
+                            if (
+                                redirection_zim_path is not None
+                                and zim_path != redirection_zim_path
+                            ):
                                 self.redirections[zim_path] = redirection_zim_path
                         except Exception as exc:
                             # Ignore exceptions in redirection handling, this is too
@@ -957,8 +992,12 @@ class Converter:
             html_icons = icons_in_html(content)
             if len(html_icons) == 0:
                 html_icons = {"/favicon.ico"}
-            # transform into absolute URL
-            icons_urls.extend(urljoin(record_url, icon_url) for icon_url in html_icons)
+            # transform into absolute URL, ignoring inline data URLs
+            icons_urls.extend(
+                urljoin(record_url, icon_url)
+                for icon_url in html_icons
+                if not is_inline_data_url(icon_url)
+            )
 
             # add HttpUrl to favicon_urls if absolute URL is indeed HTTP(S)
             self.favicon_urls.extend(
@@ -1210,12 +1249,9 @@ class Converter:
 
         url = str(url)
 
-        # ignore non HTTP(S) URLs (intent:// for instance, see #332)
-        if not (url.startswith("http://") or url.startswith("https://")):
-            logger.debug(f"Skipping record with non HTTP(S) WARC-Target-URI {url}")
+        item_zim_path = self._normalize_supported_url(url, log_warnings=False)
+        if item_zim_path is None:
             return
-
-        item_zim_path = ArticleUrlRewriter.normalize(HttpUrl(url))
 
         # if include_domains is set, only include urls from those domains
         if self.include_domains:
@@ -1268,7 +1304,11 @@ class Converter:
         refers_to_uri = record.rec_headers["WARC-Refers-To-Target-URI"]
         if not refers_to_uri:
             return
-        target_zim_path = ArticleUrlRewriter.normalize(HttpUrl(refers_to_uri))
+        target_zim_path = self._normalize_supported_url(
+            str(refers_to_uri), log_warnings=True
+        )
+        if target_zim_path is None:
+            return
         # Compare normalized paths rather than raw URLs: a fuzzy rule that redacts
         # part of the URL can make a revisit and its target collapse onto a single
         # ZIM path, and recording a path as its own revisit target makes
@@ -1406,8 +1446,18 @@ class Converter:
         if download_path and self.is_zim_path_excluded(download_path):
             logger.debug(f"Skipping excluded download path {download_path.value}")
             download_path = None
+        if download_path and is_zim_path_too_long(download_path):
+            logger.warning(
+                f"Download path exceeds {MAX_ZIM_PATH_BYTES} bytes: "
+                f"{truncate_url_for_log(download_path.value)}. Using original path."
+            )
+            download_path = None
         if download_path:
             payload_item.path = download_path.value
+
+        payload_item.title = truncate_dirent_title(
+            payload_item.path, payload_item.title
+        )
 
         if len(payload_item.content) != 0:
             try:

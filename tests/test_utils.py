@@ -12,17 +12,24 @@ import pytest
 from warcio.archiveiterator import ArchiveIterator
 from warcio.recordloader import ArcWarcRecord
 from warcio.statusandheaders import StatusAndHeaders
+from zimscraperlib.rewriting.url_rewriting import ZimPath
 
 import warc2zim.utils as warc2zim_utils
 from warc2zim.utils import (
+    MAX_ZIM_DIRENT_BYTES,
+    MAX_ZIM_PATH_BYTES,
     get_encoding_by_alias,
     get_record_content,
     get_record_encoding,
     get_record_mime_type,
+    is_inline_data_url,
+    is_zim_path_too_long,
     parse_warc_date,
     remove_unicode_surrogates,
     set_encoding_aliases,
     to_string,
+    truncate_dirent_title,
+    truncate_url_for_log,
 )
 
 
@@ -717,6 +724,88 @@ def test_get_record_mime_type(content_type, expected):
         0,
     )
     assert get_record_mime_type(record) == expected
+
+
+@pytest.mark.parametrize(
+    "url, expected",
+    [
+        pytest.param("data:image/jpeg;base64,/9j/4AAQ", True, id="valid_data_uri"),
+        pytest.param("image/jpeg;base64,/9j/4AAQ", True, id="missing_scheme_rel"),
+        pytest.param("/image/png;base64,iVBORw0KGgo=", True, id="missing_scheme_abs"),
+        pytest.param(
+            "https://istmat.org/node/image/jpeg;base64,/9j/4AAQSkZJRg==",
+            True,
+            id="resolved_http_url",
+        ),
+        pytest.param(
+            "https://example.com/a/image/svg+xml;charset=utf-8;base64,PHN2Zz4=",
+            True,
+            id="mediatype_with_charset_param",
+        ),
+        pytest.param(
+            "https://example.com/image/png;charset=a,b;base64,AAA",
+            True,
+            id="mediatype_with_comma_in_param",
+        ),
+        pytest.param(
+            "https://example.com/a/image/png;base64,AAAA?w=10",
+            True,
+            id="resolved_http_url_with_query",
+        ),
+        pytest.param(
+            "https://example.com/viewer?src=https://cdn.x.com/image/png;base64,AAAA",
+            False,
+            id="inline_data_in_query_src",
+        ),
+        pytest.param(
+            "https://example.com/p?next=/image/png;base64,AAAA",
+            False,
+            id="inline_data_in_query_next",
+        ),
+        pytest.param("https://example.com/images/pic.jpg", False, id="normal_image"),
+        pytest.param(
+            "https://example.com/not-a-mime;base64,YWJj",
+            False,
+            id="non_mediatype_prefix",
+        ),
+        pytest.param("https://example.com/image/jpeg;base64,", False, id="empty_data"),
+        pytest.param("", False, id="empty_string"),
+    ],
+)
+def test_is_inline_data_url(url, expected):
+    assert is_inline_data_url(url) is expected
+
+
+def test_is_zim_path_too_long():
+    assert not is_zim_path_too_long(ZimPath("a" * MAX_ZIM_PATH_BYTES))
+    assert is_zim_path_too_long(ZimPath("a" * (MAX_ZIM_PATH_BYTES + 1)))
+    assert is_zim_path_too_long(ZimPath("é" * (MAX_ZIM_PATH_BYTES // 2 + 1)))
+
+
+def test_truncate_dirent_title():
+    path = "example.com/page"
+    assert truncate_dirent_title(path, "Short") == "Short"
+    assert truncate_dirent_title(path, path) == path
+
+    long_path = "a" * MAX_ZIM_PATH_BYTES
+    assert truncate_dirent_title(long_path, "Title") == ""
+
+    near_limit_path = "a" * (MAX_ZIM_DIRENT_BYTES - 4)
+    truncated = truncate_dirent_title(near_limit_path, "ééé")
+    assert (
+        len(near_limit_path.encode("utf-8")) + 1 + len(truncated.encode("utf-8"))
+        <= MAX_ZIM_DIRENT_BYTES
+    )
+    assert truncated == "é"
+
+
+def test_truncate_url_for_log():
+    assert truncate_url_for_log("https://example.com", max_len=30) == (
+        "https://example.com"
+    )
+    assert truncate_url_for_log("https://example.com/abcdef", max_len=10) == (
+        "https://ex..."
+    )
 
 
 class _FakeRecordWithType:

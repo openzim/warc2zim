@@ -7,6 +7,7 @@ from warc2zim.directory_forms import (
     parse_forms,
     synthesise_redirects,
 )
+from warc2zim.utils import MAX_ZIM_PATH_BYTES
 
 M = REPLAY_MARKER
 
@@ -380,4 +381,22 @@ def test_synthesise_redirects_prefers_a_listed_form_over_the_bare_one():
         f"{M}example.com/a": f"{M}example.com/a/",
         # b is only there in its bare form, which is then the only target
         f"{M}example.com/b/": f"{M}example.com/b",
+    }
+
+
+def test_synthesise_redirects_skips_oversized_members():
+    prefix = f"{M}example.com/"
+    at_limit = prefix + "a" * (MAX_ZIM_PATH_BYTES - len(prefix))
+    one_under = prefix + "b" * (MAX_ZIM_PATH_BYTES - len(prefix) - 1)
+    content_paths = paths(at_limit, one_under)
+
+    assert as_strings(
+        synthesise_redirects(
+            content_paths=content_paths,
+            html_paths=content_paths,
+            occupied_paths=content_paths,
+            forms=["/", "index.html"],
+        )
+    ) == {
+        f"{one_under}/": one_under,
     }
