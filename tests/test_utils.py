@@ -525,6 +525,40 @@ def test_encoding_regex_with_lowercase_x_y_z(text, expected):
 
 
 @pytest.mark.parametrize(
+    "text",
+    [
+        "original_encoding=None",
+        "accept-charset=utf-8",
+        "content-encoding=gzip",
+        "my_charset=latin1",
+    ],
+)
+def test_encoding_regex_ignores_prefixed_identifiers(text):
+    assert warc2zim_utils.ENCODING_RE.search(text) is None
+
+
+def test_decode_html_ignores_prefixed_encoding_in_comment():
+    content = "Wood Finishing — Résumé"
+    encoded = (
+        "<html>\n"
+        "<!-- auto-edited\n"
+        "original_encoding=None\n"
+        "-->\n"
+        '<meta content="text/html; charset=utf-8" http-equiv="Content-type"/>\n'
+        f"<body>{content}</body></html>"
+    ).encode()
+    result = to_string(
+        encoded,
+        None,
+        [],
+        1024,
+        ignore_http_header_charsets=False,
+        ignore_content_header_charsets=False,
+    )
+    assert content in result
+
+
+@pytest.mark.parametrize(
     "charset_decl",
     [
         '<meta charset="mac-cyrillic" />',
