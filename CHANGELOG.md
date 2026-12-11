@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A revisit record referring to a redirect is no longer turned into an item, which
+  silently replaced the redirect and aborted the conversion with
+  `Impossible to add C/-/...` when the redirect was added afterwards (#529)
+
 ### Added
 
 - `--directory-redirect-forms` to redirect the forms of a directory URL the crawler did not request (the slash-less path, `index.html`, ...) to the one it did, instead of them 404'ing although the website answered them (#525)

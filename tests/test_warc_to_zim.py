@@ -685,6 +685,95 @@ class TestWarc2Zim:
             REPLAY_MARKER + "challenges.cloudflare.com/cdn-cgi/challenge-revisit",
         )
 
+    def test_revisit_of_a_redirect_keeps_the_redirect(self, tmp_path):
+        """A revisit of a 3xx response must not become an item.
+
+        Observed on mas.owasp.org: a GitHub-hosted image was fetched once per page
+        and answered 302 every time, but one of the 4,524 fetches was recorded as a
+        revisit. That revisit was resolved into an item, and the redirect built from
+        the 302 records then hit a path which was already taken, so libzim aborted
+        the conversion after a six-hour crawl with "Impossible to add C/-/...".
+        """
+        warc_path = tmp_path / "revisit-of-redirect.warc.gz"
+        redirecting = "https://example.com/logo.png"
+        final = "https://cdn.example.org/logo.png"
+        with open(warc_path, "wb") as output:
+            writer = WARCWriter(output, gzip=True)
+            writer.write_record(
+                writer.create_warc_record(
+                    "https://example.com/",
+                    "response",
+                    http_headers=StatusAndHeaders(
+                        "HTTP/1.1 200 OK", [("Content-Type", "text/html")]
+                    ),
+                    payload=io.BytesIO(
+                        # reference the redirect's target, not the redirecting URL:
+                        # a redirect whose source is itself referenced by captured
+                        # content is pruned before the redirect pass, which is why
+                        # the real-world case only reproduces this way
+                        b'<html><body><img src="https://cdn.example.org/logo.png">'
+                        b"</body></html>"
+                    ),
+                )
+            )
+            # the image answers a redirect, as it did on every page
+            writer.write_record(
+                writer.create_warc_record(
+                    redirecting,
+                    "response",
+                    http_headers=StatusAndHeaders(
+                        "HTTP/1.1 302 Moved Temporarily", [("Location", final)]
+                    ),
+                    payload=io.BytesIO(b""),
+                )
+            )
+            # ... and one of those fetches was deduplicated into a revisit
+            writer.write_record(
+                writer.create_revisit_record(
+                    redirecting,
+                    "sha1:3I42H3S6NNFQ2MSVX7XZKYAYSCX5QBYJ",
+                    final,
+                    "2026-01-01T00:00:00Z",
+                    http_headers=StatusAndHeaders(
+                        "HTTP/1.1 302 Moved Temporarily", [("Location", final)]
+                    ),
+                )
+            )
+            writer.write_record(
+                writer.create_warc_record(
+                    final,
+                    "response",
+                    http_headers=StatusAndHeaders(
+                        "HTTP/1.1 200 OK", [("Content-Type", "image/png")]
+                    ),
+                    payload=io.BytesIO(b"PNG"),
+                )
+            )
+
+        zim_file = "revisit-of-redirect.zim"
+        assert not main(
+            [
+                str(warc_path),
+                "--name",
+                "revisit-of-redirect",
+                "--lang",
+                "eng",
+                "--url",
+                "https://example.com/",
+                "--output",
+                str(tmp_path),
+                "--zim-file",
+                zim_file,
+            ]
+        )
+        zim = Archive(tmp_path / zim_file)
+        source = REPLAY_MARKER + "example.com/logo.png"
+        entry = zim.get_entry_by_path(source)
+        assert entry.is_redirect, "the 302 must still be a redirect, not an item"
+        assert entry.get_redirect_entry().path == (
+            REPLAY_MARKER + "cdn.example.org/logo.png"
+        )
+
     def test_revisit_with_unresolvable_target_is_skipped(self, tmp_path):
         """A revisit whose referenced response cannot be found anywhere in the
         WARC(s) must be safely skipped, not crash the scraper."""
