@@ -1255,6 +1255,16 @@ class Converter:
             logger.debug(f"Skipping excluded ZIM path {item_zim_path.value}")
             return
 
+        if item_zim_path in self.redirections:
+            # The 3xx records for this path already made it a redirect. A revisit
+            # of a redirect has no payload worth storing, and adding an item here
+            # would both lose the redirect and make add_redirect() fail on a path
+            # which is already taken.
+            logger.debug(
+                f"Skipping revisit {item_zim_path.value}, path is a known redirect"
+            )
+            return
+
         refers_to_uri = record.rec_headers["WARC-Refers-To-Target-URI"]
         if not refers_to_uri:
             return
@@ -1294,6 +1304,11 @@ class Converter:
         logger.debug(f"Resolving {len(self.deferred_revisits)} deferred revisit(s)")
         for item_zim_path, target_zim_path in self.deferred_revisits:
             if item_zim_path in self.added_zim_items:
+                continue
+            if item_zim_path in self.redirections:
+                logger.debug(
+                    f"Skipping revisit {item_zim_path.value}, path is a known redirect"
+                )
                 continue
             resolved_record = self.resolve_revisit_payload(target_zim_path)
             if resolved_record is None:
