@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Require `charset=` and `encoding=` in `ENCODING_RE` not to be preceded by identifier characters (`[a-zA-Z0-9_-]`), so attributes or comments like `original_encoding=None` or `accept-charset=utf-8` are not misread as document charsets (#420)
 - Skip empty lines when parsing newline-delimited JSON POST bodies in `cdxj_indexer.postquery.json_parse`, so a trailing newline no longer drops all extracted query parameters
 - Write the ZIM `Source` metadata ; `--source` was parsed and then never used, and the metadata list omitted the field, so no released version has ever written it — a recipe could pass the flag, see it in warc2zim's own log, and get a ZIM with no `Source` key (#521)
 - Fix `AttributeError` when the seed URL is not HTML and `--favicon` is passed (#442)

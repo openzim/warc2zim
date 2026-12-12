@@ -28,7 +28,7 @@ DASH_ENTITY_PATTERN = (
 )
 
 ENCODING_RE = re.compile(
-    r"(charset|encoding)=(?P<quote>['\"]?)"
+    r"(?<![a-zA-Z0-9_\-])(charset|encoding)=(?P<quote>['\"]?)"
     rf"(?P<encoding>(?:[a-zA-Z0-9_\-{DASH_CHARS}]|{DASH_ENTITY_PATTERN})+)"
     r"(?P=quote)",
     re.ASCII,
