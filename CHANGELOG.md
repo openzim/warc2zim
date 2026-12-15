@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Detect charset declarations whatever the case of `charset=` / `encoding=` (e.g. `<META CHARSET=...>`), instead of silently decoding such documents with the fallback charsets
 - A revisit record referring to a redirect is no longer turned into an item, which
   silently replaced the redirect and aborted the conversion with
   `Impossible to add C/-/...` when the redirect was added afterwards (#529)

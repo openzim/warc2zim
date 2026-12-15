@@ -950,3 +950,24 @@ def test_parse_warc_date_keeps_the_local_day_of_an_offset():
 def test_parse_warc_date_rejects_what_it_cannot_parse(value):
     with pytest.raises(ValueError):
         parse_warc_date(value)
+
+
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        '<META CHARSET="windows-1251">',
+        '<meta Charset="windows-1251">',
+        '<?xml version="1.0" ENCODING="windows-1251"?>',
+    ],
+)
+def test_decode_charset_declared_in_any_case(declaration):
+    content = f"{declaration}<body>Привет</body>"
+    result = to_string(
+        content.encode("windows-1251"),
+        None,
+        ["utf-8", "iso-8859-1"],
+        1024,
+        ignore_content_header_charsets=False,
+        ignore_http_header_charsets=False,
+    )
+    assert result == content
